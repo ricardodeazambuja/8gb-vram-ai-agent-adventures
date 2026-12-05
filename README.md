@@ -15,6 +15,8 @@ Everything here runs on one machine: an **RTX 2070 Max-Q with 8 GB of VRAM and 3
 the kind of GPU you find in a gaming laptop from a few years ago. The models are served by
 [llama.cpp](https://github.com/ggml-org/llama.cpp) and driven by [pi](https://github.com/badlogic/pi-mono),
 a coding agent that reads files, runs commands and edits code, entirely offline.
+Its sidekick repo, the [8GB VRAM pi Adventurer's Kit](https://github.com/ricardodeazambuja/8gb-vram-pi-adventurers-kit), adds 17 pi extensions
+(web search, page reading, edit checks, memory, a goal loop…) that help small local models along.
 
 ## The lineup
 
@@ -165,6 +167,7 @@ has them all.
 | [`examples/README.md`](examples/README.md) | The helper models from Python: search, decisions, vision, speech |
 | [`bench/README.md`](bench/README.md) | Running the benchmarks yourself |
 | [`utils/README.md`](utils/README.md) | The GGUF inspector and security auditor |
+| [The pi Adventurer's Kit](https://github.com/ricardodeazambuja/8gb-vram-pi-adventurers-kit) | Our pi extensions, in their own repo: web search, page reading, edit checks, memory, goal loop |
 
 ## What's in the box
 
