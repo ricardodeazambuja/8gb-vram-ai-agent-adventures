@@ -320,7 +320,8 @@ that took **270 s**; on the GPU, uncapped, it ran the card out of memory and abo
    just rendered by reasoning about the SVG source, without ever opening it. If seeing the image
    matters, say so: "open the PNG with the read tool and look at it".
 
-Also check the server was started with its projector (`--image` on the run scripts) and that the
+Also check the server has its projector (it loads by default; the log says `multimodal: ENABLED`, not
+`--no-image` or a missing file) and that the
 model can take images at all: Flint, Spark and Dory are text only.
 
 ### Bounding boxes come back in the wrong place

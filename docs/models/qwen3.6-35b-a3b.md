@@ -60,8 +60,8 @@ bash utils/audit-gguf.sh models/qwen36-35b-a3b/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf   
 # 3. Server + pi in one go (expert cache on; add --static for the per-layer split)
 scripts/llm qwen36
 
-# ...with images enabled (projector runs on the CPU by default)
-scripts/llm qwen36 --image
+# images work out of the box (the projector loads on the CPU); text only:
+scripts/llm qwen36 --no-image
 
 # One-shot question, leaves the server up
 scripts/llm qwen36 -p "explain @README.md"
@@ -157,5 +157,5 @@ All are env vars for `scripts/llm qwen36` / `scripts/run-qwen.sh` (`-h` lists ev
 | `CTX` | 131072 | context window |
 | `KVQUANT` | q8_0 | KV cache type |
 | `TEMP` / `TOP_P` / `TOP_K` | 0.6 / 0.95 / 20 | sampling, from the card |
-| `--image` | off | load the vision projector |
+| `--no-image` | projector on | skip the vision projector (text only) |
 | `MMPROJ_GPU` | 0 | 1 = projector on the GPU (needs VRAM you don't really have) |

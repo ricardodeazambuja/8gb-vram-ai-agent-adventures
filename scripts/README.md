@@ -11,7 +11,7 @@ Everything under `scripts/`, and the knobs they take. Every script prints its ow
 
 | Script | What it does |
 |---|---|
-| **`llm`** | **Any model by name, with its tested settings.** `scripts/llm list` shows them all; `scripts/llm groot` starts the server and opens pi; `scripts/llm lfm3vl` starts a vision or helper server and prints its URL; `serve`, `pi`, `--fg`, `--image`, `--static`; `scripts/llm status`, `scripts/llm stop`. It turns on the [MoE expert cache](../docs/how-it-fits.md#12-let-a-cache-pick-the-experts-the-default-for-the-big-moes) for qwen36, distill, flint, ornith, groot, lfm25 and gemma, runs the server in its own systemd scope (`llm-<name>`), refuses a big model when RAM is short and stops it if memory pressure climbs while it loads, and never replaces a different model already on the port. Every knob below still works (`CTX=65536 scripts/llm flint`). |
+| **`llm`** | **Any model by name, with its tested settings.** `scripts/llm list` shows them all; `scripts/llm groot` starts the server and opens pi; `scripts/llm lfm3vl` starts a vision or helper server and prints its URL; `serve`, `pi`, `--fg`, `--image`, `--no-image`, `--static`; `scripts/llm status`, `scripts/llm stop`. It turns on the [MoE expert cache](../docs/how-it-fits.md#12-let-a-cache-pick-the-experts-the-default-for-the-big-moes) for qwen36, distill, flint, ornith, groot, lfm25 and gemma, runs the server in its own systemd scope (`llm-<name>`), refuses a big model when RAM is short and stops it if memory pressure climbs while it loads, and never replaces a different model already on the port. Every knob below still works (`CTX=65536 scripts/llm flint`). |
 | **`imagine`** | **Pictures**, from the command line: `scripts/imagine "a red fox" [-m klein\|iris\|sdxl] [-n 4] [--seed N] [--size WxH] [-i in.png [--mask m.png]] [-r ref.png] [--lora FILE[:w]] [--dry-run]`. Each model's measured settings, a `.json` with the prompt, seed and command next to every picture, refuses while a llama-server holds the GPU. `scripts/imagine --list` shows the models. |
 | [`../examples/`](../examples/README.md) | The helper models from Python: `search.py`, `decide.py`, `look.py`, `locate.py`, `listen.py`, `speak.py`, `chat.py`. |
 
@@ -36,7 +36,7 @@ every per-model setting; `PRINT_CONFIG=1` prints what they resolved) and `start-
 | Script | What it does |
 |---|---|
 | `start.sh` | **Gemma 4 26B**, all-in-one: server + wait + pi, cleans up on exit. `--menu` walks you through every knob; first launch offers to auto-tune. Knobs below. |
-| `run-server.sh` | **Gemma 4 26B**, server only (`--cpu-moe`, 32K, port 8080). `--image` loads the vision projector. |
+| `run-server.sh` | **Gemma 4 26B**, server only (`--cpu-moe`, 32K, port 8080). Loads the vision projector by default; `--no-image` for text only. |
 | `start-qwen.sh` / `run-qwen.sh` | **Every other model**, picked with `QMODEL=` (the same names as `scripts/llm`: qwen36, distill, flint, groot, ornith, lfm25, bolt, e4b, bonsai2, bonsai2q2, qwen3vl, dory, spark, lfm3, lfm3vl, lfm25vl, locate, vibe3b, vibe15, twil): server + pi, or server only. Per-model defaults (context, offload, KV type, sampling) are in `run-qwen.sh -h`. `MOE_CACHE=auto` turns on the expert cache (the measured size per model, shrunk for a busy desktop); `scripts/llm` sets it for you. |
 | `start_flint.sh`, `start_bolt.sh`, `start_e4b.sh`, `start_bonsai2.sh`, `start_spark.sh`, `start_dory.sh`, `start_qwen3vl.sh` | The older one-word launchers: `start-qwen.sh` with the right `QMODEL` and pi flags, refusing to start if another model already holds the port. `scripts/llm` covers them all. |
 | `start_vibethinker.sh`, `vibethinker-toolshim.py` | VibeThinker as a pi agent: the server, a shim that turns its own tool-call formats into OpenAI ones (port 8088), then pi. `scripts/llm vibe3b` uses it. `test-toolshim.py` + `vibethinker-toolshim-fixtures.json` test the shim offline. |
@@ -72,7 +72,7 @@ BACKEND=cuda bash scripts/run-server.sh   # force native CUDA backend (auto-sele
 BACKEND=cpu bash scripts/run-server.sh    # no GPU offload — slow, benchmark baseline only
 PORT=9000   bash scripts/run-server.sh    # different port
 CTX=131072 KVQUANT=q8_0 bash scripts/run-server.sh   # quantize the KV cache to fit long context
-bash scripts/run-server.sh --image        # enable image input (CLI flag, not an env var)
+bash scripts/run-server.sh --no-image     # text only (the vision projector loads by default; CLI flag, not an env var)
 ```
 
 These env vars work on **`run-server.sh`, `start.sh`, and `build-llama-cuda.sh`** alike (e.g.
@@ -158,14 +158,14 @@ EXTRA_ARGS="--min-p 0.01 --repeat-penalty 1.1 --seed 42" bash scripts/start.sh  
 ## Images (vision)
 
 Gemma 4 is natively multimodal, but the text GGUF doesn't carry the vision encoder — llama.cpp
-needs a **separate multimodal projector** (`mmproj`). Download it once (~1.2 GB, BF16), then start
-the server with `--image`:
+needs a **separate multimodal projector** (`mmproj`). Download it once (~1.2 GB, BF16); the server
+loads it by default:
 
 ```bash
 curl -L -o models/gemma4-26b-a4b-qat/mmproj-BF16.gguf \
   https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/c099eb48e663fd284577b04978a94ffccb261841/mmproj-BF16.gguf
-bash scripts/run-server.sh --image        # add NCMOE=22 BACKEND=cuda as usual
-bash scripts/start.sh --image             # or all-in-one: --image is forwarded to the server
+bash scripts/run-server.sh               # add NCMOE=22 BACKEND=cuda as usual
+bash scripts/start.sh                    # or all-in-one
 ```
 
 Now send images through the standard OpenAI vision format (`image_url` with a `data:image/...;base64,`
@@ -176,7 +176,8 @@ URI). Notes:
 - **Projector runs on the CPU** (`--no-mmproj-offload`): on 8 GB there's no VRAM left for a 1.2 GB
   BF16 tower beside the experts + KV. Image encoding is therefore CPU-bound, but decode stays ~full
   speed. Override the path with `MMPROJ=…` if you keep the file elsewhere.
-- Without `--image` the server is **text-only** — the projector is never loaded.
+- With `--no-image` (or without the file) the server is **text-only**: the projector is never loaded, and an
+  image from pi ends its turn with a 500.
 
 Full multimodal write-up: [the Gemma 4 26B page](../docs/models/gemma4-26b-a4b.md).
 

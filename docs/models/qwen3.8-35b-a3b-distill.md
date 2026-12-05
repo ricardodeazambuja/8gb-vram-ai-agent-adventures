@@ -56,8 +56,8 @@ bash utils/audit-gguf.sh models/qwen38-35b-a3b-distill/Qwen3.8-35B-A3B-IQ4_XS.gg
 # 3. Server + pi (expert cache on; add --static for the per-layer split)
 scripts/llm distill
 
-# ...with images
-scripts/llm distill --image
+# images work out of the box (the projector loads on the CPU); text only:
+scripts/llm distill --no-image
 
 # One-shot, leaves the server running
 scripts/llm distill -p "explain @README.md"
@@ -149,4 +149,4 @@ Env vars for `scripts/llm distill` / `scripts/run-qwen.sh` with `QMODEL=distill`
 | `CTX` | 131072 | context window |
 | `KVQUANT` | q8_0 | KV cache type |
 | `TEMP` / `TOP_P` / `TOP_K` | 0.6 / 0.95 / 20 | sampling |
-| `--image` / `MMPROJ_GPU` | off / 0 | vision projector, on the CPU by default |
+| `--no-image` / `MMPROJ_GPU` | projector on / 0 | vision projector, loaded by default, on the CPU |

@@ -71,8 +71,8 @@ bash utils/audit-gguf.sh models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-
 # 2. Server + pi
 scripts/llm qwen4
 
-# ...with images (the projector runs on the CPU)
-scripts/llm qwen4 --image
+# images work out of the box (the projector loads on the CPU); text only:
+scripts/llm qwen4 --no-image
 
 # Server only
 QMODEL=qwen4 bash scripts/run-qwen.sh
@@ -106,6 +106,8 @@ All on the laptop (RTX 2070 Max-Q 8 GB, 32 GB RAM), 128K context, q8_0 KV, 2026-
 - **[Vision probe](../vision-probe.md)** (through `scripts/llm qwen4`, projector on the CPU): **97%**. OCR, understanding and
   CAD 100%; boxes 89% in any format and **78% in pixels as asked**, where Qwen3.6 gives normalized 0–1000 boxes
   (7% as asked). Median 37 s and 380 tokens an image (Qwen3.6: 43 s, 445).
+  Since 2026-12-05 the projector loads by default. Loading it costs no VRAM or decode speed (6131 vs 6129 MiB,
+  27.0 vs 27.2 tok/s), and without it an image from pi ended the turn with a 500 ([`bench/qwen4/vision-default/`](../../bench/qwen4/vision-default/)).
 - **pibench:** 17/18, 99% of hidden tests; median 1.6 min and 1,774 output tokens a run (Qwen3.6: 3.4 min, 3,480).
 
 ## How it behaves

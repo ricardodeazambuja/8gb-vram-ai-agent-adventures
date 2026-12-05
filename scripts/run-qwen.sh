@@ -96,6 +96,9 @@
 #
 # Flags (CLI args, not env vars):
 #   --image    load the vision projector ($MMPROJ) (CPU unless MMPROJ_GPU=1). Other args pass through.
+#              On by default for every model that has one (pi's provider entry says those take images,
+#              and without the projector an image ends pi's turn with a 500); a missing file means text only.
+#   --no-image text only: skip the projector even where it is on by default.
 #
 # Examples:
 #   bash scripts/run-qwen.sh                           # Qwen3.6-35B-A3B, 128K ctx
@@ -564,11 +567,13 @@ PORT="${PORT:-8080}"
 CUDA_BIN="${CUDA_BIN:-${_bin:-$ADV_BIN}}"
 CUDA_ENV="${CUDA_ENV:-llamacpp-cuda}"
 
-USE_IMAGE="${_image:-0}"
+# Vision on by default wherever there is a projector (see --image above); --no-image for text only.
+USE_IMAGE="${_image:-$([ -n "$MMPROJ" ] && echo 1 || echo 0)}"; IMAGE_ASKED=0
 PASS_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --image) USE_IMAGE=1 ;;
+    --image) USE_IMAGE=1; IMAGE_ASKED=1 ;;
+    --no-image) USE_IMAGE=0 ;;
     *) PASS_ARGS+=("$1") ;;
   esac
   shift
@@ -622,8 +627,12 @@ if [ "$MTP" = 1 ]; then
   fi
 fi
 
-# --- multimodal projector (only with --image) -------------------------------
+# --- multimodal projector (--image, or on by default per model) --------------
 MMPROJ_ARGS=()
+if [ "$USE_IMAGE" = 1 ] && [ ! -f "$MMPROJ" ] && [ "$IMAGE_ASKED" = 0 ]; then
+  echo ">> multimodal: projector not downloaded ($MMPROJ): text only; images sent by pi will fail"
+  USE_IMAGE=0
+fi
 if [ "$USE_IMAGE" = 1 ]; then
   [ -f "$MMPROJ" ] || { echo "ERROR: --image given but projector not found: $MMPROJ"; exit 1; }
   if [ "$MMPROJ_GPU" = 1 ]; then
@@ -639,7 +648,7 @@ if [ "$USE_IMAGE" = 1 ]; then
     echo ">> multimodal: at most $IMAGE_MAX_TOKENS tokens per image"
   fi
 else
-  echo ">> multimodal: off (text only; pass --image to enable vision)"
+  echo ">> multimodal: off (text only)"
 fi
 
 # --- KV cache ---------------------------------------------------------------

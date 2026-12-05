@@ -52,7 +52,7 @@ bash utils/audit-gguf.sh models/nemotron-bolt-74b-a9b/NVIDIA-Nemotron-3.5-Bolt-7
 
 # go
 scripts/llm bolt                               # server + pi
-scripts/llm bolt --image                       # with vision (projector on the CPU)
+scripts/llm bolt --no-image                    # text only (vision is on by default, projector on the CPU)
 scripts/llm bolt -p "explain @README.md" --no-session
 scripts/llm stop
 ```
@@ -146,4 +146,4 @@ Qwen3.6 and the distill. Pick it when you want the most knowledge in one model a
 | `NCMOE` | (empty: all experts in RAM) | First N layers' experts stay in RAM. Experts on the GPU barely help; leave it. |
 | `BATCH` / `UBATCH` | 2048 | Prompt speed. 512 halves it. |
 | `KVQUANT` | q8_0 | KV cache type. |
-| `--image` | off | Loads the vision projector (on the CPU). |
+| `--no-image` | projector on | Skips the vision projector (loaded by default, on the CPU). |

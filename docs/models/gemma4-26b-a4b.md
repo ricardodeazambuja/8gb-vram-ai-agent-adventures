@@ -71,7 +71,7 @@ Other ways in:
 
 ```bash
 scripts/llm gemma -p "summarize @README.md"         # one-shot; extra args go to pi
-scripts/llm gemma --image                           # accept images (needs the projector, below)
+scripts/llm gemma --no-image                        # text only (images need the projector, below; on by default)
 scripts/llm stop                                    # stop the server when you're done
 ```
 
@@ -90,7 +90,7 @@ bash scripts/download-models.sh gemma gemmavis
 bash utils/audit-gguf.sh models/gemma4-26b-a4b-qat/mmproj-BF16.gguf
 ```
 
-`--image` keeps the projector on the CPU (there's no VRAM left for it), so encoding an image is a
+The projector stays on the CPU (there's no VRAM left for it), so encoding an image is a
 one-off CPU cost, and token generation stays at full speed.
 
 ## Official numbers
@@ -222,4 +222,4 @@ All are env vars for `scripts/llm gemma` and `scripts/start.sh` (both end in `sc
 | `MTP` / `NMAX` | off / 2 | speculative decoding with the MTP head; draft length |
 | `AUTOTUNE` | ask once | measure the fastest `NCMOE` for your GPU (`1` force, `0` never) |
 | `STOP_ON_EXIT` | ask | stop the server when pi exits (`1`/`0`) |
-| `--image` | off | load the vision projector |
+| `--no-image` | projector on | skip the vision projector (text only) |

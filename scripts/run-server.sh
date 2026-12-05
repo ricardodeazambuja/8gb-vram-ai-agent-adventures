@@ -59,7 +59,7 @@
 #   TEMP=0.7 bash scripts/run-server.sh        # more deterministic
 #   CTX=65536 NCMOE=27 BACKEND=cuda bash scripts/run-server.sh
 #   CTX=131072 KVQUANT=q8_0 bash scripts/run-server.sh   # quantized KV for long context
-#   bash scripts/run-server.sh --image         # enable image input via the mmproj
+#   bash scripts/run-server.sh --no-image      # text only (the vision projector is on by default)
 #
 set -euo pipefail
 
@@ -100,11 +100,12 @@ MMPROJ="${MMPROJ:-$REPO_ROOT/models/gemma4-26b-a4b-qat/mmproj-BF16.gguf}"
 #   --image   load the multimodal projector ($MMPROJ) so the server accepts
 #             images. Without it the server is text-only. (The default mmproj is
 #             vision-only.) Any other args pass through to llama-server.
-USE_IMAGE=0
+USE_IMAGE=1; IMAGE_ASKED=0   # vision on by default (pi's provider entry says Gemma takes images)
 PASS_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --image) USE_IMAGE=1 ;;
+    --image) USE_IMAGE=1; IMAGE_ASKED=1 ;;
+    --no-image) USE_IMAGE=0 ;;
     *) PASS_ARGS+=("$1") ;;
   esac
   shift
@@ -186,8 +187,12 @@ else
   echo ">> MoE: all experts on CPU (RAM)"
 fi
 
-# --- multimodal projector (only with --image) -------------------------------
+# --- multimodal projector (on by default; --no-image for text only) -----------
 MMPROJ_ARGS=()
+if [ "$USE_IMAGE" = 1 ] && [ ! -f "$MMPROJ" ] && [ "$IMAGE_ASKED" = 0 ]; then
+  echo ">> multimodal: projector not downloaded ($MMPROJ): text only; images sent by pi will fail"
+  USE_IMAGE=0
+fi
 if [ "$USE_IMAGE" = 1 ]; then
   if [ ! -f "$MMPROJ" ]; then
     echo "ERROR: --image given but projector not found at:"
@@ -203,7 +208,7 @@ if [ "$USE_IMAGE" = 1 ]; then
   MMPROJ_ARGS=(--mmproj "$MMPROJ" --no-mmproj-offload)
   echo ">> multimodal: ENABLED — vision projector on CPU ($MMPROJ)"
 else
-  echo ">> multimodal: off (text only; pass --image to enable vision)"
+  echo ">> multimodal: off (text only)"
 fi
 
 # --- KV-cache quantization (KVQUANT) ----------------------------------------

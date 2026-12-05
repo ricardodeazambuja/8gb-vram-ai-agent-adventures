@@ -11,7 +11,7 @@
 # All run-server.sh knobs pass through via env, e.g.:
 #   BACKEND=cuda NCMOE=22 bash scripts/start.sh
 #   CTX=32768 bash scripts/start.sh
-#   bash scripts/start.sh --image                     # forwarded to the server
+#   bash scripts/start.sh --no-image                  # text only (forwarded to the server)
 #   CTX=131072 KVQUANT=q8_0 bash scripts/start.sh      # quantized KV for long context
 #   bash scripts/start.sh -p "summarize @README.md"   # other args go to pi
 #
@@ -33,7 +33,7 @@
 #   NMAX     MTP draft tokens per step    (default: 2; only used when MTP is on)
 #            MTP is lossless and speeds up LOW-temp / coding (~+15-30%); ~no gain at
 #            temp 1.0. p_min is pinned to 0 (any p_min>0 degenerates the output).
-#   --image  load the vision projector so the server accepts images
+#   --no-image  skip the vision projector (it loads by default, so the server accepts images)
 #
 #   KVQUANT also keys the auto-tune cache (backend × context × KV quant), so the
 #   tuned expert split is measured per KV-quant setting — they don't collide.
@@ -87,7 +87,7 @@ server_start_hints() {
 # --- interactive setup (--menu) ---------------------------------------------
 # A guided walk-through of every knob and the auto-tune-vs-manual fork. It sets
 # the SAME env vars the equivalent command line would (BACKEND/CTX/NCMOE/KVQUANT/
-# TEMP.../AUTOTUNE) and toggles --image, then the normal launch path below runs
+# TEMP.../AUTOTUNE) and toggles --no-image, then the normal launch path below runs
 # unchanged. Reuses the read-prompt style of the auto-tune block (one universe).
 
 # --- menu input helpers (every prompt can be cancelled) ---------------------
@@ -267,12 +267,12 @@ configure_menu() {
   # 5) Image input -----------------------------------------------------------
   echo
   echo "5) Image input  —  load the vision projector so the server accepts images"
-  echo "     (~1.2 GB on CPU; leave off for text-only, the common case)"
-  local _img_def=no _img_prompt; [ "$_saved_image" = 1 ] && _img_def=yes
-  _img_prompt="   enable images? [y/N] "; [ "$_img_def" = yes ] && _img_prompt="   enable images? [Y/n] "
+  echo "     (~1.2 GB in RAM, on the CPU; on by default, since pi may send the model images)"
+  local _img_def=yes _img_prompt; [ "$_saved_image" = 0 ] && _img_def=no
+  _img_prompt="   enable images? [Y/n] "; [ "$_img_def" = no ] && _img_prompt="   enable images? [y/N] "
   _menu_yesno "$_img_prompt" "$_img_def"
-  if [ "$MENU_REPLY" = yes ]; then
-    case " ${SERVER_ARGS[*]} " in *" --image "*) : ;; *) SERVER_ARGS+=(--image) ;; esac
+  if [ "$MENU_REPLY" = no ]; then
+    case " ${SERVER_ARGS[*]} " in *" --no-image "*) : ;; *) SERVER_ARGS+=(--no-image) ;; esac
   fi
 
   # 6) MTP speculative decoding ----------------------------------------------
@@ -293,7 +293,7 @@ configure_menu() {
   fi
 
   # Summary + confirm --------------------------------------------------------
-  local img=off; case " ${SERVER_ARGS[*]} " in *" --image "*) img=on ;; esac
+  local img=on; case " ${SERVER_ARGS[*]} " in *" --no-image "*) img=off ;; esac
   echo
   echo "── Summary ──────────────────────────────────────────────"
   printf "   backend : %s\n"                 "$BE"
@@ -325,7 +325,7 @@ configure_menu() {
   menu_save_or_clear top_p   "${TOP_P:-}"   0.95
   menu_save_or_clear top_k   "${TOP_K:-}"   64
   if [ "${MTP:-}" = 1 ]; then menu_set mtp 1; menu_set nmax "${NMAX:-2}"; else menu_clear mtp; menu_clear nmax; fi
-  case " ${SERVER_ARGS[*]} " in *" --image "*) menu_set image 1 ;; *) menu_clear image ;; esac
+  case " ${SERVER_ARGS[*]} " in *" --no-image "*) menu_set image 0 ;; *) menu_clear image ;; esac
   echo
 }
 
@@ -343,7 +343,7 @@ STARTED_SERVER=0                   # set to 1 only if we launch it below
 MTP="${MTP:-}"                     # MTP self-speculative decoding: 1|y|on enables it (default off)
 NMAX="${NMAX:-2}"                  # MTP draft tokens per step (only used when MTP is on)
 
-# Split args: server flags (--image) go to run-server.sh, --menu is consumed
+# Split args: server flags (--image, --no-image) go to run-server.sh, --menu is consumed
 # here (interactive setup), the rest go to pi. Without this split, --image/--menu
 # would be sent to pi and silently ignored.
 MENU=0
@@ -351,7 +351,7 @@ SERVER_ARGS=()
 PI_ARGS=()
 for a in "$@"; do
   case "$a" in
-    --image) SERVER_ARGS+=("$a") ;;
+    --image|--no-image) SERVER_ARGS+=("$a") ;;
     --menu)  MENU=1 ;;
     *) PI_ARGS+=("$a") ;;
   esac

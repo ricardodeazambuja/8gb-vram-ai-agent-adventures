@@ -10,14 +10,14 @@ and how to get the rest). One model on the GPU at a time: `scripts/llm stop` fre
 |---|---|---|
 | **have an agent write or fix code** | `scripts/llm groot` | the everyday pick: fastest of the big ones, 18/18 on [pibench](pibench.md) |
 | …the most careful one | `scripts/llm flint` | 18/18, looks before it leaps |
-| …one that also looks at pictures | `scripts/llm gemma --image` | 18/18 and 100% on the [vision probe](vision-probe.md); paste images into pi |
+| …one that also looks at pictures | `scripts/llm gemma` | 18/18 and 100% on the [vision probe](vision-probe.md); paste images into pi |
 | …in 6 GB, leaving room on the GPU | `scripts/llm bonsai2` | 16/18, 32K context |
 | …as fast as possible, for small chores | `scripts/llm lfm3` | 106 tok/s, 12/18 |
 | **ask one question, no agent** | `python3 examples/chat.py -m groot "…"` | any chat model by name; streams the answer |
 | …and get a one-shot answer from pi | `scripts/llm groot -p "explain @README.md"` | pi reads the files you `@`-mention |
 | **look at a picture and decide** | `python3 examples/look.py photo.jpg --task "…" --tools a,b` | [LFM3-VL-2B](models/lfm3-vl-2b.md): one tool call (or none), 2.3 s; it prints the call, you act on it |
 | **find things in a picture** | `python3 examples/locate.py photo.jpg "the red mug"` | [LocateAnything-3B](models/locateanything-3b.md): boxes in pixels; add `--all` when it may be absent, `--draw out.png` to see them |
-| **read text in a picture, describe it** | `scripts/llm qwen3vl`, then send the image to its API | [Qwen3-VL-8B](models/qwen3-vl-8b.md); or `scripts/llm gemma --image` and paste the image into pi |
+| **read text in a picture, describe it** | `scripts/llm qwen3vl`, then send the image to its API | [Qwen3-VL-8B](models/qwen3-vl-8b.md); or `scripts/llm gemma` and paste the image into pi |
 | **search my docs or code by meaning** | `python3 examples/search.py "question" --dir notes/` | [EmbeddingGemma 2](models/embeddinggemma-2.md); `--ext .py --code` for code |
 | **a fast yes/no or pick-one decision** | `python3 examples/decide.py yesno "text" --question "…"` | [d1-2B](models/d1-2b.md), ~30 ms; `choose … --options a,b,c` to pick one |
 | …is this shell command safe to run? | `python3 examples/decide.py guard "rm -rf ~/"` | `-m clefflash` for the bigger, better judge |
@@ -34,7 +34,7 @@ and how to get the rest). One model on the GPU at a time: `scripts/llm stop` fre
 
 Generated from [`scripts/llm`](../scripts/llm) (`scripts/llm list --md`); `python3 utils/check_docs.py --fix`
 refreshes it. Chat models open pi; vision and helper models start the server and print its URL. Add `serve` to
-skip pi, `pi` to chat with a vision model, `--image` to give a chat model its vision projector, `--static` to run
+skip pi, `pi` to chat with a vision model, `--no-image` to start a chat model without its vision projector (it loads by default wherever there is one), `--static` to run
 an MoE model without the expert cache.
 
 <!-- llm-list:start (generated: python3 utils/check_docs.py --fix) -->

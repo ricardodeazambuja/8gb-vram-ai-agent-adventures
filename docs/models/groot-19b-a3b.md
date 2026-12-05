@@ -48,8 +48,8 @@ bash utils/audit-gguf.sh models/groot-19b-a3b/Groot-19B-A3B-261023-Q4_K_M.gguf
 # 2. Server + pi
 scripts/llm groot
 
-# ...with images
-scripts/llm groot --image
+# images work out of the box (the projector loads on the CPU); text only:
+scripts/llm groot --no-image
 
 # Stop it
 scripts/llm stop
@@ -158,4 +158,4 @@ Env vars for `scripts/llm groot` / `scripts/run-qwen.sh` with `QMODEL=groot`.
 | `CTX` | 131072 | context window |
 | `KVQUANT` | q8_0 | KV cache type |
 | `TEMP` / `TOP_P` / `TOP_K` | 1.0 / 0.95 / 20 | sampling |
-| `--image` / `MMPROJ_GPU` | off / 0 | vision projector, on the CPU by default |
+| `--no-image` / `MMPROJ_GPU` | projector on / 0 | vision projector, loaded by default, on the CPU |

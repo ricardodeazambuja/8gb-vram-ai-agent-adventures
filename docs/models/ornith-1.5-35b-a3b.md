@@ -47,8 +47,8 @@ bash utils/audit-gguf.sh models/ornith-1.5-35b-a3b/Ornith-1.5-35B-Q4_K_M.gguf
 # 2. Server + pi (close the browser first: ~18 GB of RAM; expert cache on, --static for the per-layer split)
 scripts/llm ornith
 
-# ...with images
-scripts/llm ornith --image
+# images work out of the box (the projector loads on the CPU); text only:
+scripts/llm ornith --no-image
 
 # Stop it
 scripts/llm stop

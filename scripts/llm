@@ -12,7 +12,7 @@
 #   scripts/llm stop                     stop the server llm started (--force: whatever holds the port)
 #
 # Options after the name: serve | pi, --fg (foreground), --image (add the vision projector to a chat
-# model), --static (MoE: the classic per-layer expert split instead of the expert cache).
+# model; every model that has one now loads it by default), --no-image (text only), --static (MoE: the classic per-layer expert split instead of the expert cache).
 #
 # What it adds on top of scripts/run-qwen.sh and scripts/run-server.sh, which hold every per-model
 # setting (llm only picks the backend and a few defaults):
@@ -46,7 +46,7 @@ qwen3vl lfm3vl lfm25vl locate eg2 d1 clefflash lfm3audio"
 # ENVS (KEY=VALUE defaults; a value you already exported wins) and PI_DEFAULT (pi flags the model needs,
 # the same as its start_*.sh; dropped when you pass your own --thinking).
 model() {
-  BACKEND=qwen; JOB=agent; ACTION=pi; ENVS=(); IMAGE=0; DL="$1"; PI_DEFAULT=()
+  BACKEND=qwen; JOB=agent; ACTION=pi; ENVS=(); IMAGE=; DL="$1"; PI_DEFAULT=()
   case "$1" in
     groot)    DESC="Groot-19B-A3B: the everyday coding agent, among the fastest big ones (pibench 18/18)"; ENVS=(MOE_CACHE=auto) ;;
     flint)    DESC="Flint 40B MoE: the careful coder (18/18)"; ENVS=(MOE_CACHE=auto) ;;
@@ -203,6 +203,7 @@ start_server() { # name fg
   local name=$1 fg=$2 cfg model alias ctx size avail id unit log pid
   local extra=()
   [ "$IMAGE" = 1 ] && extra+=(--image)
+  [ "$IMAGE" = 0 ] && extra+=(--no-image)
   if ! cfg=$(config "$name"); then
     echo "$cfg" >&2
     if grep -q "MOE_CACHE=auto" <<<"$cfg"; then
@@ -292,6 +293,7 @@ main() {
       pi) action=pi ;;
       --fg) fg=1; action=serve ;;
       --image) IMAGE=1 ;;
+      --no-image) IMAGE=0 ;;
       --static) drop_cache ;;
       --) shift; pi_args+=("$@"); break ;;
       *) pi_args+=("$1") ;;
