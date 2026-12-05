@@ -24,6 +24,13 @@
 #                     MOE_CACHE_ADAPT=0 (auto shrinks the cache when the desktop uses more VRAM than measured).
 #   PREFLIGHT_ONLY=1  only check the sandbox, then exit
 #   PROXY_LOG=DIR     save every request and response between pi and the server in DIR
+#   SHOWCASE=NAME     instead of the scored tasks, one open-ended task from bench/showcase/NAME/prompt.md
+#                     ({model} in it becomes the model key). No hidden tests: a fresh container opens the
+#                     page the model built and saves screenshots, a video and its errors; steps.md and
+#                     RAW/NAME.md collect the thinking, every step and the results (bench/showcase/README.md).
+#                     Defaults: RAW=bench/results/showcase, REPEATS=1, TIME_LIMIT=1800. Images allowed when
+#                     the server has a projector.
+#                       SHOWCASE=pelican-3d MODELS="qwen4 gemma" bash bench/run-bench.sh
 #
 set -euo pipefail
 
@@ -37,6 +44,13 @@ GW=172.30.0.1
 NET=pibench
 IMAGE=pibench:1
 MODELS="${MODELS:-flint qwen36 distill spark gemma26b bonsai2}"
+SHOWCASE="${SHOWCASE:-}"
+TASK_ROOT="$BENCH/tasks"
+if [ -n "$SHOWCASE" ]; then
+  TASK_ROOT="$BENCH/showcase"; TASKS="$SHOWCASE"
+  REPEATS="${REPEATS:-1}"; TIME_LIMIT="${TIME_LIMIT:-1800}"; RAW="${RAW:-$BENCH/results/showcase}"
+  [ -f "$TASK_ROOT/$SHOWCASE/prompt.md" ] || { echo "ERROR: no bench/showcase/$SHOWCASE/prompt.md"; exit 1; }
+fi
 TASKS="${TASKS:-$(find "$BENCH/tasks" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | tr '\n' ' ')}"
 REPEATS="${REPEATS:-3}"
 TIME_LIMIT="${TIME_LIMIT:-1200}"
@@ -145,15 +159,19 @@ stop_server() {  # stops only a server this script started
 }
 
 write_models_json() {  # write_models_json PATH — pi provider config for whatever is being served
-  python3 - "$1" "$GW" "$REPO_ROOT/config/pi-provider.json" <<'PY'
+  python3 - "$1" "$GW" "$REPO_ROOT/config/pi-provider.json" "$SHOWCASE" <<'PY'
 import json, sys, urllib.request
-path, gw, provider = sys.argv[1], sys.argv[2], sys.argv[3]
+path, gw, provider, showcase = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 mid = json.load(urllib.request.urlopen(f"http://{gw}:8080/v1/models"))["data"][0]["id"]
-ctx = json.load(urllib.request.urlopen(f"http://{gw}:8080/props"))["default_generation_settings"]["n_ctx"]
+props = json.load(urllib.request.urlopen(f"http://{gw}:8080/props"))
+ctx = props["default_generation_settings"]["n_ctx"]
+# The scored tasks stay text-only (as they were measured). A showcase may look at its own screenshots,
+# if the server has a projector.
+inputs = ["text", "image"] if showcase and (props.get("modalities") or {}).get("vision") else ["text"]
 cfg = {"providers": {"bench": {
     "api": "openai-completions", "apiKey": "dummy", "baseUrl": f"http://{gw}:8080/v1",
     "compat": {"supportsDeveloperRole": False},
-    "models": [{"id": mid, "name": mid, "contextWindow": ctx, "input": ["text"], "reasoning": True}]}}}
+    "models": [{"id": mid, "name": mid, "contextWindow": ctx, "input": inputs, "reasoning": True}]}}}
 # A template that accepts only some reasoning_effort levels (Qwen4: low/high/xhigh/off) needs pi's
 # thinkingLevelMap, or pi's default "medium" is rejected with HTTP 400: copy it from our provider config.
 # Only for the models listed here, so earlier scores (Spark's map turns medium into high) stay comparable.
@@ -162,14 +180,14 @@ for m in json.load(open(provider)).get("models", []):
     if m.get("id") == mid and mid in NEEDS_MAP and "thinkingLevelMap" in m:
         cfg["providers"]["bench"]["models"][0]["thinkingLevelMap"] = m["thinkingLevelMap"]
 json.dump(cfg, open(path, "w"), indent=1)
-print(mid, ctx)
+print(mid, ctx, "+".join(inputs))
 PY
 }
 
 # --- one run ------------------------------------------------------------------------------------
 run_one() {  # run_one MODEL_KEY MODEL_ID TASK REP
   local key="$1" mid="$2" task="$3" rep="$4"
-  local dir="$RAW/$key/$task/r$rep" tdir="$BENCH/tasks/$task"
+  local dir="$RAW/$key/$task/r$rep" tdir="$TASK_ROOT/$task"
   [ -f "$dir/score.json" ] && { log "skip $key $task r$rep (done)"; return 0; }
   rm -rf "$dir"; mkdir -p "$dir/work"
   if [ -d "$tdir/files" ]; then cp -r "$tdir/files/." "$dir/work/"; fi
@@ -177,6 +195,7 @@ run_one() {  # run_one MODEL_KEY MODEL_ID TASK REP
 
   local prompt t0 t1 rc=0
   prompt="$(cat "$BENCH/prompt-header.md" "$tdir/prompt.md")"
+  prompt="${prompt//\{model\}/$key}"
   log "run  $key $task r$rep"
   t0=$(date +%s.%N)
   docker run --rm --name "pibench-$key-$task-r$rep" --network "$NET" \
@@ -189,14 +208,25 @@ run_one() {  # run_one MODEL_KEY MODEL_ID TASK REP
     >"$dir/pi.jsonl" 2>"$dir/pi.stderr" || rc=$?
   t1=$(date +%s.%N)
 
+  if [ -n "$SHOWCASE" ]; then
+    # No hidden tests: open what it built in a fresh container (pibench network, so CDN scripts load) and
+    # keep screenshots, a video and the page's errors; then the steps and the gallery page.
+    mkdir -p "$dir/capture"
+    docker run --rm --network "$NET" --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 \
+      --memory 4g --cpus 4 -v "$dir/work:/work:ro" -v "$dir/capture:/out" \
+      -v "$BENCH/showcase/capture.py:/capture.py:ro" "$IMAGE" timeout 180 python3 /capture.py /work /out \
+      >"$dir/capture/capture.log" 2>&1 || log "capture failed: $dir/capture/capture.log"
+  else
   # Score in a fresh container with no network: copy the work, add the hidden tests, run them.
   docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
     -v "$dir/work:/work:ro" -v "$tdir/tests:/tests:ro" "$IMAGE" sh -c '
       cp -r /work /tmp/s && cp -r /tests/. /tmp/s/ && cd /tmp/s &&
       timeout 300 python3 -I -m pytest -q -p no:cacheprovider --noconftest -c /dev/null --rootdir /tmp/s --junitxml=/tmp/junit.xml test_hidden.py >/dev/null 2>&1
       cat /tmp/junit.xml 2>/dev/null' >"$dir/junit.xml" || true
+  fi
 
   python3 "$BENCH/score.py" "$dir" "$key" "$mid" "$task" "$rep" "$rc" "$t0" "$t1" "$TIME_LIMIT"
+  [ -z "$SHOWCASE" ] || python3 "$BENCH/showcase/report.py" "$RAW" || log "report failed"
 
   # A run that failed at the API before producing a single token measures the setup, not the
   # model: keep it aside for diagnosis and stop, instead of recording a score.
@@ -221,8 +251,8 @@ for key in $MODELS; do
   done; done
   [ "$todo" = 1 ] || { log "skip $key (all done)"; continue; }
   start_server "$key"
-  read -r mid ctx < <(write_models_json "$BENCH/results/models.json")
-  log "serving $mid, n_ctx=$ctx"
+  read -r mid ctx inputs < <(write_models_json "$BENCH/results/models.json")
+  log "serving $mid, n_ctx=$ctx, input=$inputs"
   # pi asks for reasoning effort "medium" by default. Spark's chat template accepts only high or
   # low (and rejects the request otherwise); its card evaluates with high.
   THINK_ARGS=()
@@ -233,4 +263,4 @@ for key in $MODELS; do
   stop_server
 done
 log "all done"
-python3 "$BENCH/summarize.py"
+[ -n "$SHOWCASE" ] || python3 "$BENCH/summarize.py"

@@ -31,6 +31,10 @@ batch is in [how it fits](how-it-fits.md#12-let-a-cache-pick-the-experts-the-def
 counts as **solved only if every hidden test passes**. Close doesn't count; it's that kind of
 gym.
 
+The same sandbox also runs **showcases**, open-ended prompts with no tests, such as "a pelican riding a
+bicycle, in 3D". Each model's steps, thinking, screenshots and video are recorded instead of a score:
+`SHOWCASE=pelican-3d MODELS=qwen4 bash bench/run-bench.sh` ([`bench/showcase/`](../bench/showcase/README.md)).
+
 ## The sandbox (because we let robots run shell commands)
 
 Each attempt runs in a fresh Docker container that holds pi, Python, Playwright and a copy of

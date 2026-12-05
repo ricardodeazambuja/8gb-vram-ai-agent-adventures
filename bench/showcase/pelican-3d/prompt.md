@@ -1,0 +1,1 @@
+I need to show what you, {model}, is capable of running on Pi and in a 8GB VRAM machine like this one. My goal task is for you to generate an animation of a pelican riding a bicycle, in 3D. Do you think you are capable of using three.js?

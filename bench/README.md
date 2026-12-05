@@ -76,6 +76,7 @@ pibench is the big one; the rest each have their own folder and README, and
 
 | Folder | What it measures |
 |---|---|
+| [`showcase/`](showcase/README.md) | open-ended tasks in the pibench sandbox, no score: each model's steps, thinking, screenshots and video |
 | [`vision/`](vision/README.md) | the vision probe: OCR, boxes, charts, counting, CAD drawings |
 | [`visual-control/`](visual-control/) | look, decide, call a tool ([docs](../docs/visual-control.md)) |
 | [`moe-cache/`](moe-cache/README.md) | the MoE expert cache: decode, prompts, agent loops, daytime sizes |
