@@ -16,7 +16,7 @@ LAUNCH="${LAUNCH:-backend}"
 OUT="${RECHECK_OUT:-$HERE/results/$(date +%F)$([ "$LAUNCH" = llm ] && echo -llm)}"
 mkdir -p "$OUT"
 if [ "$LAUNCH" = llm ]; then
-  ALL=(flint gemma thinkingcap bolt qwen36 distill groot lfm25 ornith bonsai2 spark lfm3 lfm3vl e4b qwen3vl dory twil vibe3b vibe15)
+  ALL=(flint gemma thinkingcap bolt qwen36 qwen4 distill groot lfm25 ornith bonsai2 spark lfm3 lfm3vl e4b qwen3vl dory twil vibe3b vibe15)
 fi
 [ $# -gt 0 ] || set -- "${ALL[@]}"
 PI_PROMPT="Reply with the single word READY and nothing else. Do not use any tools."

@@ -82,6 +82,7 @@ pibench is the big one; the rest each have their own folder and README, and
 | [`moe-cache/`](moe-cache/README.md) | the MoE expert cache: decode, prompts, agent loops, daytime sizes |
 | [`smoke/`](smoke/README.md) | quick checks for the helper models (decisions, embeddings, boxes) |
 | [`voice/`](voice/README.md) | LFM3-Audio: speech in, speech out, spoken tool calls, realtime |
+| [`quickcheck/`](quickcheck/README.md) | every model in `scripts/llm list` in about an hour: chat, a tool round trip, an image |
 | [`recheck/`](recheck/README.md) | every chat model launches: speed, a tool call, the code check |
 | [`bonsai-ctx/`](bonsai-ctx/README.md) | how much context Bonsai 2 fits |
 | [`gemma12-probe/`](gemma12-probe/README.md) | why the Gemma 12B models failed: the models or our setup |
