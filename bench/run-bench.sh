@@ -226,14 +226,16 @@ run_one() {  # run_one MODEL_KEY MODEL_ID TASK REP
   fi
 
   python3 "$BENCH/score.py" "$dir" "$key" "$mid" "$task" "$rep" "$rc" "$t0" "$t1" "$TIME_LIMIT"
-  [ -z "$SHOWCASE" ] || python3 "$BENCH/showcase/report.py" "$RAW" || log "report failed"
 
   # A run that failed at the API before producing a single token measures the setup, not the
-  # model: keep it aside for diagnosis and stop, instead of recording a score.
+  # model: keep it aside for diagnosis and stop, instead of recording a score. A showcase goes on
+  # to the next model (one model's failure says nothing about the others').
   if python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if s["output_tokens"]==0 and s["api_errors"]>0 else 1)' "$dir/score.json"; then
     rm -rf "$dir.invalid"; mv "$dir" "$dir.invalid"
-    echo "ERROR: $key $task r$rep failed at the API with no output; see $dir.invalid/pi.jsonl"; exit 1
+    echo "ERROR: $key $task r$rep failed at the API with no output; see $dir.invalid/pi.jsonl"
+    [ -n "$SHOWCASE" ] || exit 1
   fi
+  [ -z "$SHOWCASE" ] || python3 "$BENCH/showcase/report.py" "$RAW" || log "report failed"
 }
 
 # --- main ---------------------------------------------------------------------------------------
