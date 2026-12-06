@@ -1,0 +1,15 @@
+diff --git a/ggml/src/ggml-cuda/fattn-mma-f16.cuh b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
+index 8c4f03667..697db7d47 100644
+--- a/ggml/src/ggml-cuda/fattn-mma-f16.cuh
++++ b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
+@@ -2297,6 +2297,10 @@ static inline bool ggml_cuda_fattn_mma_kv_native_supported(const ggml_tensor * d
+     if (!GGML_CUDA_CC_IS_NVIDIA(cc)) {
+         return false;
+     }
++    static const bool kv_native_off = getenv("GGML_CUDA_FA_KV_NATIVE") && atoi(getenv("GGML_CUDA_FA_KV_NATIVE")) == 0;
++    if (kv_native_off) {
++        return false;
++    }
+     const ggml_tensor * Q = dst->src[0];
+     const ggml_tensor * K = dst->src[1];
+     const ggml_tensor * V = dst->src[2];

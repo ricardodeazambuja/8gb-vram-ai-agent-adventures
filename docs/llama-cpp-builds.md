@@ -47,7 +47,7 @@ The default build is never touched: the launchers take the build from `ADV_LLAMA
 | current default, KV cache f16 instead of q8_0, flash attention off, quick | 8/8 | | |
 | current default, KV cache f16 instead of q8_0, flash attention on, quick | 8/8 | | |
 | current default, q8_0, prefill attention through f16 copies (`GGML_CUDA_FA_PREFILL_F16=1000000`), quick | **3/8** | | |
-| current code with the fork's in-place quantized K/V attention turned off (a diagnostic switch), quick | 8/8 | | |
+| current code with the fork's in-place quantized K/V attention turned off (a diagnostic switch, [`diag-kv-native-switch.patch`](../bench/quickcheck/results/2026-12-05-builds/diag-kv-native-switch.patch): `GGML_CUDA_FA_KV_NATIVE=0`), quick | 8/8 | | |
 | the same switch off, full test | 18/18 | 18/18 | |
 | **the fix**: `7f25ef208` = `1f6e660c4` + the loader fix, everything at its defaults | **18/18** | **18/18** | |
 
