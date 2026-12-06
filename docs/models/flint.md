@@ -13,6 +13,10 @@
 > | [Vision probe](../vision-probe.md) | none, text only |
 > | [Security audit](../security.md) | clean |
 > | Launch | `scripts/llm flint` |
+>
+> **Known issue (2026-12-06):** about 1 in 5 replies right after a tool result show the thinking and a stray
+> `</think>` before the answer. That's llama.cpp's reply parser, not the model:
+> [llama-cpp-builds.md](../llama-cpp-builds.md#still-open-flints-stray-think-after-a-tool-result).
 
 ## What is it?
 

@@ -115,6 +115,16 @@ runs and are unchanged (`speed-others-ab.txt`, prefill / generation tok/s, befor
 
 `bench/quickcheck/results/2026-12-05-builds/` holds every run in the table.
 
+## Still open: Flint's stray `</think>` after a tool result
+
+On the fixed default build, 6 of 30 replies right after a tool result came back as `answer</think>answer`
+(`bench/quickcheck/results/2026-12-06-default/flint-repeat.txt`): the thinking, which here is the answer itself,
+shows up in the reply along with the closing tag, then the real answer. In pi you see both, and the junk goes back
+into the history. **The model is not at fault.** Twelve raw `/completion` runs of the same post-tool prompt all open
+`<think>` and close it properly. So llama.cpp's reply parser for Flint's GLM-style format sometimes fails to
+split thinking from answer on that turn. Next: catch a failing raw output with a fixed seed, feed the same text
+to the parser (`common/chat` tests), and compare with the 2026-10 build Flint scored 18/18 on.
+
 ## Rebuilding a pinned commit: the web UI download
 
 `llama-server` builds its web UI from files downloaded from Hugging Face (`ggml-org/llama-ui`) for the build
