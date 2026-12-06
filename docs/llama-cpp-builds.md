@@ -113,6 +113,12 @@ same 271, and the pre-merge build did 234. The other models don't read their cac
 runs and are unchanged (`speed-others-ab.txt`, prefill / generation tok/s, before → after): Qwen3.6 212 → 211 /
 29.9 → 29.2, Flint 415 → 414 / 27.1 → 27.0, Groot 586 → 582 / 38.1 → 38.7.
 
+**After the merge into `adventures`** (`d83966aea`, the same code as `7f25ef208`): every model in
+`scripts/llm list` passes the quick check (`bench/quickcheck/results/2026-12-06-adventures/`), and all 11 top
+agent models pass `leakcheck.py --quick` (`results/2026-12-06-top-leak/`). Groot's one loop there shows up on the
+pre-merge build too, so it's the model. **Qwen4's build can't have this bug:** it doesn't carry PrismML's in-place
+loader, so its quantized cache goes through upstream's own loader, which reads through `kv_rows`.
+
 `bench/quickcheck/results/2026-12-05-builds/` holds every run in the table.
 
 ## Still open: Flint's stray `</think>` after a tool result
@@ -175,4 +181,9 @@ different files. Build with `HF_UI_VERSION=b<number>` set to the release the pin
 - Compare builds with `bench/quickcheck/buildcompare.sh`. Set `QUICK_OUT` to a fixed folder: the default
   folder name contains the date, and a run past midnight splits its results in two.
 - `bench/quickcheck/bisect-step.sh` is a ready `git bisect run` step (build, Gemma, `leakcheck --quick`).
+- To move a branch onto a merge whose code is the same as what's built, don't check the other branch out: that
+  rewrites thousands of files and forces a full CUDA rebuild (about 40 minutes, for no code change). Build the
+  merge commit instead: `T=$(git merge-tree --write-tree A B)` (git 2.38 or newer), check that `T` equals
+  `git rev-parse HEAD^{tree}`, then `git branch -f A $(git commit-tree $T -p A -p B -m "...")` and `git switch A`.
+  Only the build-number file recompiles.
 
