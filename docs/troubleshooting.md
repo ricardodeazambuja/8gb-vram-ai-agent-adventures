@@ -151,7 +151,7 @@ upstream from before 2026-11-07 (upstream has `--moe-cache-mib` and `--moe-cache
 `--moe-cache-max-batch` is ours only). Builds made with `build-llama-cuda.sh` before 2026-11-06 defaulted to `adventures`.
 
 **Fix:** rebuild with the current default, `bash scripts/build-llama-cuda.sh` (our fork's
-`adventures-sync-2026-11-08` branch), or run without the cache: `scripts/llm <name> --static`.
+`adventures` branch), or run without the cache: `scripts/llm <name> --static`.
 
 ### 128K "should fit" by the math, but runs out of memory
 

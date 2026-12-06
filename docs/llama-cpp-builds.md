@@ -13,7 +13,7 @@ server is up, it compares the commit in `/props` with the pin and prints a warni
 
 | Build | Checkout | Commit | Fork ref | Models | Build it |
 |---|---|---|---|---|---|
-| default | `../llama.cpp` | `7f25ef208` | branch `adventures-sync-2026-11-08` | all but Qwen4 | `CUDA_VER=12.2 bash scripts/build-llama-cuda.sh` |
+| default | `../llama.cpp` | `d83966aea` | branch `adventures` | all but Qwen4 | `CUDA_VER=12.2 bash scripts/build-llama-cuda.sh` |
 | qwen4 | `../llama.cpp-sync1204` | `7fd00690b` | branch `adventures-sync-2026-12-04` | Qwen4 | see [getting-started.md](getting-started.md) |
 
 The model files are pinned too, by revision and sha256, in `scripts/download-models.sh`.
@@ -96,8 +96,8 @@ Gemma's 1024-token sliding-window layers that starts once the window wraps, whic
 about a thousand tokens. Upstream's only q8_0 row-list test uses head size 64, which never takes the fork's
 path, so no test caught it.
 
-**The fix** is to give the quantized loader the same row lookup as the f16 one (fork commit `7f25ef208`, merged into
-`adventures-sync-2026-11-08` as its tip), plus `test-backend-ops` cases with q8_0/q4_0 K/V at head sizes 128
+**The fix** is to give the quantized loader the same row lookup as the f16 one (fork commit `7f25ef208`; with the sync it was then merged into the
+fork's `adventures` branch as `d83966aea`, the same code), plus `test-backend-ops` cases with q8_0/q4_0 K/V at head sizes 128
 and 256 read through a row list.
 
 **Verification.**

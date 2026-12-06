@@ -34,7 +34,7 @@ ThinkingCap: 18/18 long replies clean each (`results/2026-12-05-builds/llama.cpp
 
 ## 2026-12-05 (`results/2026-12-05/`)
 
-The default build (fork `adventures-sync-2026-11-08`); Qwen4 on `adventures-sync-2026-12-04`. The vision projector
+The default build (fork `adventures-sync-2026-11-08`, since merged into `adventures` with the same code); Qwen4 on `adventures-sync-2026-12-04`. The vision projector
 now loads by default.
 
 | | Models |
