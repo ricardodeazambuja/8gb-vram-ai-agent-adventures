@@ -1,0 +1,22 @@
+  ok   chat  (   3s) 88 tokens; said: The capital of France is Paris.
+  ok   tool  (   3s) read({"path":"notes.txt"})
+  ok   reply (   4s) after 1 tool result(s); said: The first line of the file `notes.txt` is "Pelicans ride bicycles on Tuesdays."
+  ok   image (  22s) said: PL-1042
+== quickcheck: chat ok | tool ok | reply ok | image ok
+  ok   prompt 1 try 1: 944 tokens, finish=stop (24s)
+  ok   prompt 2 try 1: 4000 tokens, finish=length (90s)
+  ok   prompt 3 try 1: 1420 tokens, finish=stop (36s)
+  ok   prompt 4 try 1: 1251 tokens, finish=stop (34s)
+  BAD  tool call try 1: 1428 tokens, finish=stop, 0 tool call(s), 0 chars of args (37s) — reasoning has <|channel>
+       …// ... ... // ... ... // ... //... : // : ... // ... //thought | ... : thought: <|channel> // | | …
+  BAD  pi chat try 1: 4000 tokens, finish=length (95s) — reasoning has <|channel>
+       …thought in_<|channel>s_thought <|channel>thought in-in_thought in_in-in-in_in_in_in-in_in_in_in_in_in_in_in_in_in_in_in_in_in_in_in_in_in_in_in_in-in-in_in_in_in_in_in_in_…
+  ok   prompt 1 try 2: 979 tokens, finish=stop (28s)
+  ok   prompt 2 try 2: 4000 tokens, finish=length (96s)
+  ok   prompt 3 try 2: 2241 tokens, finish=stop (57s)
+  ok   prompt 4 try 2: 1497 tokens, finish=stop (40s)
+  BAD  tool call try 2: 1648 tokens, finish=tool_calls, 1 tool call(s), 5069 chars of args (43s) — args has <channel|> <tool_call|> <|channel> <|tool_call>; looping: 8x in its last third: 'ught\\n<|channel>thought\\nthought\\nthought\\nthought\\nthought\\'
+       …;\n \n \n 0\n \n \n thought:\n 0;\n \n 0\n \n \n \n \n thought.\n thought:0.\n |<|channel>.\n <|channel>-\n \n \n ,thought\n thought.\n \n \n thought:\n ,\n thought\n {\n thought\n .\n thought\n }\n thought:0.thought\n, .\n thought\n <thoug…
+  BAD  pi chat try 2: 3533 tokens, finish=tool_calls (86s) — args has <channel|> <tool_call|> <|channel> <|tool_call>
+       … | | {"important-thought\n<|channel>thought\n<channel|><|tool_call>":"<|channel>thought\n<|tool_call>call:<|channel>thought\n<channel|><|tool_call>:<|channel><|channel><|channel><|channe…
+== leakcheck: 8/12 clean

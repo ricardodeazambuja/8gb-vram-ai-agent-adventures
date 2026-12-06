@@ -4,8 +4,8 @@
     python3 bench/quickcheck/check.py [--port 8080] [--no-tools]
 
 1. chat   a question with a known answer (Paris); the reply must have it and no chat-template tokens
-2. tool   pi-style `read` and `bash` tools; asked for a file's first line, it must call `read` with
-          JSON arguments naming the file; then, given the file's content (up to 4 tool calls,
+2. tool   pi-style `read` and `bash` tools; asked for a file's first line, it must call a tool with
+          JSON arguments naming the file (or `ls` first); then, given the file's content (up to 4 tool calls,
           a one-file filesystem), answer with it (Tuesday)
 3. image  only if the server says it has vision (/props modalities): the CAD drawing from the vision
           probe; it must read off the part number (PL-1042)
@@ -104,9 +104,11 @@ else:
         except json.JSONDecodeError:
             args = None
         named = fn.get("name")
-        good = args is not None and (
+        # A first look around (`ls`) is a fine first call too: the reply step plays a one-file filesystem.
+        cmd = str(args.get("command", "")) if isinstance(args, dict) else ""
+        good = isinstance(args, dict) and (
             (named == "read" and "notes.txt" in str(args.get("path", "")))
-            or (named == "bash" and "notes.txt" in str(args.get("command", ""))))
+            or (named == "bash" and ("notes.txt" in cmd or cmd.split()[:1] == ["ls"])))
         bad = leaks(fn.get("arguments") or "")
         report("tool", good and not bad, f"{named}({show(fn.get('arguments') or '')})" + (f" LEAKS {bad}" if bad else ""),
                s)
