@@ -52,8 +52,8 @@ CUDA_VER="${CUDA_VER:-$DRIVER_CUDA}"
 CUDA_ARCH="${CUDA_ARCH:-$DET_ARCH}"
 ENV_NAME="${ENV_NAME:-llamacpp-cuda}"
 # Default: our fork at the commit everything here was tested on, next to this repo: branch
-# adventures-sync-2026-11-08-fattn-rows, i.e. adventures-sync-2026-11-08 (upstream master of 2026-11-08 merged into the
-# adventures branch, with the MoE expert cache and --moe-cache-max-batch) plus the fix for quantized K/V read through
+# adventures-sync-2026-11-08 (upstream master of 2026-11-08 merged into the adventures branch, with the MoE expert
+# cache and --moe-cache-max-batch), whose tip since 2026-12-06 is the fix for quantized K/V read through
 # kv_rows (docs/llama-cpp-builds.md). Keep ADV_REF equal to the "default" row of config/llama-builds.conf.
 # Earlier defaults: 1f6e660c4 (the sync without the fix: Gemma 4 breaks in long replies with a q8_0 cache),
 # known-good-2026-11-08-merged and known-good-2026-11-08-premerge.
