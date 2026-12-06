@@ -159,6 +159,7 @@ has them all.
 | [How it fits](docs/how-it-fits.md) | The tricks that make big models fit in 8 GB, explained |
 | [The graveyard](docs/graveyard.md) | Things we tried that didn't make the cut, and why |
 | [Troubleshooting](docs/troubleshooting.md) | Every way this went wrong for us, and the fix |
+| [llama.cpp builds](docs/llama-cpp-builds.md) | Which build each model is pinned to, and how a fork merge broke Gemma 4's long replies |
 | [Security](docs/security.md) | What a stranger's GGUF can hide, and the audit every new model gets before it runs |
 | [Reproducing our results](docs/reproduce.md) | Which command makes which number, what's pinned, and how close a rerun lands |
 | [Up next](docs/up-next.md) | Models and chores waiting their turn |

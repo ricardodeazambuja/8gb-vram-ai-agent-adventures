@@ -22,6 +22,7 @@ says where it went.
 | [Clef-Flash](models/clef-flash.md), [d1-2B](models/d1-2b.md), [EmbeddingGemma 2](models/embeddinggemma-2.md) | measured; only a bigger, harder question set is left |
 | Fine-tuning | open steps 4, 5 and 7–13 and steering tests 3 and 5: [the list](#faster-and-better-fine-tuning) |
 | Pruning experts | parked: [below](#️-pruning-experts-from-the-moe-models-reap) |
+| Push the fixed fork branch | The default build is fork branch `adventures-sync-2026-11-08-fattn-rows` (`7f25ef208`, the Gemma 4 long-reply fix, [llama-cpp-builds.md](llama-cpp-builds.md)). It exists only locally until pushed: `scripts/build-llama-cuda.sh` fetches it from the fork on GitHub. Also: report the bug to PrismML's fork, whose in-place K/V loader we carry (both need an OK first) |
 | Two llama.cpp builds | Qwen4 runs on `adventures-sync-2026-12-04` (upstream `df636cd87` + `--moe-cache-max-batch`, in `../llama.cpp-sync1204`); every other model on the default `adventures-sync-2026-11-08`. Merging upstream into the default branch gave 66 conflicted files (mostly PrismML's CUDA kernels), and Dory, LocateAnything and the LFM2.5-VL template fix don't cherry-pick cleanly. Next: port those so Bonsai 2, Dory and LocateAnything run on the new build, recheck every model, then make it the default. Neither branch pushed yet |
 | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) | measured (2026-12-04), vision probe 97% through `scripts/llm qwen4`; an interactive session with pi is left |
 

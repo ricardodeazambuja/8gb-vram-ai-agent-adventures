@@ -14,9 +14,23 @@ Then `check.py` runs three short tests against it:
 | tool + reply | offered pi-style `read` and `bash` tools and asked for the first line of `notes.txt`, it calls a tool with valid JSON naming the file; given the content (a one-file filesystem, up to 4 tool calls), it answers with it |
 | image | only when the server loaded a projector: it reads the part number off the vision probe's CAD drawing |
 
+**Long replies.** [`leakcheck.py`](leakcheck.py) asks for long thinking, a ~200-line file through a `write` tool and a
+chat with pi's real system prompt and tools, and flags template tokens and loops. Short tests miss breakage that
+starts a thousand tokens in ([what that cost us](../../docs/llama-cpp-builds.md)), so run it after any build change:
+[`buildcompare.sh`](buildcompare.sh) runs check.py and leakcheck.py on the same models with two builds
+(`BUILDS="../llama.cpp ../llama.cpp-new"`, `QUICK=1` for 8 replies instead of 12–18). The launchers take each build
+from `ADV_LLAMA`, so the default build stays untouched. [`bisect-step.sh`](bisect-step.sh) is one `git bisect run` step.
+
 The helpers run their [smoke tests](../smoke/README.md). LFM3-Audio is only started. VibeThinker has no OpenAI tool
 calls (pi reaches it through a shim), so it gets only the chat test. Use the quick check after a build or launcher
 change. For speed and code quality there are [`recheck/`](../recheck/README.md) and pibench.
+
+## 2026-12-06 (`results/2026-12-06/`): the fixed build
+
+On fork commit `7f25ef208` (the 2026-11-08 sync plus the kv_rows fix, [llama-cpp-builds.md](../../docs/llama-cpp-builds.md)),
+before it became the default: every model passes everything it is offered, LFM2.5-VL-450M's reply aside (as below).
+Flint's tool reply was clean this time. Its stray `</think>` is rare: 1 in about 17 tries over two days. Gemma 4 26B and
+ThinkingCap: 18/18 long replies clean each (`results/2026-12-05-builds/llama.cpp-fix/`).
 
 ## 2026-12-05 (`results/2026-12-05/`)
 
@@ -34,6 +48,6 @@ The first run fed `ls` the file's contents and failed any model that made a seco
 `ls` before it reads, so it failed. The tool step now plays a one-file filesystem, and Gemma, Flint, LFM2.5-VL and
 LFM3 were run again with it; their files are from that run.
 
-What this check does not catch: Gemma 4 26B and ThinkingCap sometimes fall into `<|channel>thought` loops in long
-replies. That happened in the [pelican showcase](../showcase/README.md), in a pi chat, and once in six long API
+What this check did not catch: Gemma 4 26B and ThinkingCap sometimes fell into `<|channel>thought` loops in long
+replies (a bug in our fork's CUDA code, fixed on 2026-12-06; leakcheck.py catches it). That happened in the [pelican showcase](../showcase/README.md), in a pi chat, and once in six long API
 replies, with or without the projector. Short replies like these pass.

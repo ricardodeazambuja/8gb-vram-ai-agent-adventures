@@ -150,6 +150,27 @@ listening() { ss -ltnH "sport = :$PORT" 2>/dev/null | grep -q .; }
 served_id() { curl -fsS --max-time 3 "http://$HOST:$PORT/v1/models" 2>/dev/null |
   python3 -c 'import sys,json; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null || true; }
 healthy() { curl -fsS --max-time 3 "http://$HOST:$PORT/health" >/dev/null 2>&1; }
+
+# The llama.cpp build each model is pinned to (config/llama-builds.conf, why: docs/llama-cpp-builds.md).
+BUILDS_CONF="$REPO/config/llama-builds.conf"
+build_of() { case "$1" in qwen4) echo qwen4 ;; *) echo default ;; esac; }
+build_field() { # build column: 2 = checkout, 3 = commit, 4-5 = fork ref
+  awk -v b="$1" -v c="$2" '$1 == b {print $c; exit}' "$BUILDS_CONF"
+}
+# pin_check name: compare the commit the server reports with the model's pin; a mismatch is loud, not fatal.
+pin_check() {
+  local b want info got
+  b=$(build_of "$1"); want=$(build_field "$b" 3)
+  info=$(curl -fsS --max-time 3 "http://$HOST:$PORT/props" 2>/dev/null |
+    python3 -c 'import sys,json; print(json.load(sys.stdin).get("build_info",""))' 2>/dev/null || true)
+  got=${info##*-}
+  if [ -n "$got" ] && [ -n "$want" ] && [ "${want#"$got"}" != "$want" ]; then
+    echo "   build: $info (the pinned '$b' build)"
+  else
+    echo "   WARNING: the server runs llama.cpp ${info:-(unknown)}, but $1 is pinned to the '$b' build at ${want:0:9}"
+    echo "            (config/llama-builds.conf). Results may differ from the tested ones; see docs/llama-cpp-builds.md."
+  fi
+}
 our_units() { systemctl --user list-units --type=scope --state=active --no-legend --plain 'llm-*' 2>/dev/null |
   awk '{print $1}'; }
 psi() { awk '/^some/ {split($2, a, "="); print int(a[2])}' /proc/pressure/memory 2>/dev/null || echo 0; }
@@ -175,7 +196,9 @@ cmd_status() {
     id=$(served_id)
     ctx=$(curl -fsS --max-time 3 "http://$HOST:$PORT/props" 2>/dev/null |
       python3 -c 'import sys,json; print(json.load(sys.stdin)["default_generation_settings"]["n_ctx"])' 2>/dev/null || true)
-    if [ -n "$id" ]; then echo "serving: $id on http://$HOST:$PORT/v1  (context ${ctx:-?})"
+    local info; info=$(curl -fsS --max-time 3 "http://$HOST:$PORT/props" 2>/dev/null |
+      python3 -c 'import sys,json; print(json.load(sys.stdin).get("build_info",""))' 2>/dev/null || true)
+    if [ -n "$id" ]; then echo "serving: $id on http://$HOST:$PORT/v1  (context ${ctx:-?}, llama.cpp ${info:-?})"
     else echo "port $PORT: a server is loading (or not llama-server)"; fi
   else
     echo "nothing on port $PORT"
@@ -242,6 +265,10 @@ start_server() { # name fg
   [ "$BACKEND" = qwen ] && envs+=("QMODEL=$name")
   local kv
   for kv in "${ENVS[@]}"; do kv=$(with_user "$kv"); [ -n "$kv" ] && envs+=("$kv"); done
+  # the pinned llama.cpp checkout, unless you exported your own (ADV_LLAMA / QWEN4_LLAMA)
+  local bdir; bdir="$REPO/$(build_field "$(build_of "$name")" 2)"
+  if [ "$(build_of "$name")" = qwen4 ]; then [ -n "${QWEN4_LLAMA:-}" ] || envs+=("QWEN4_LLAMA=$bdir")
+  else [ -n "${ADV_LLAMA:-}" ] || envs+=("ADV_LLAMA=$bdir"); fi
   echo ">> starting $name ($(numfmt --to=iec "$size")B, context $ctx) in scope $unit"
   if [ "$fg" = 1 ]; then
     exec "${run[@]}" env "${envs[@]}" bash "$REPO/scripts/$script" "${extra[@]}"
@@ -251,6 +278,7 @@ start_server() { # name fg
   pid=$!
   STARTED=1
   wait_ready "$name" "$pid" "$log" "$size"
+  pin_check "$name"
 }
 
 wait_ready() { # name pid log size

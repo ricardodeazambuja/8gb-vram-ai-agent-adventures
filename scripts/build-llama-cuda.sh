@@ -52,12 +52,17 @@ CUDA_VER="${CUDA_VER:-$DRIVER_CUDA}"
 CUDA_ARCH="${CUDA_ARCH:-$DET_ARCH}"
 ENV_NAME="${ENV_NAME:-llamacpp-cuda}"
 # Default: our fork at the commit everything here was tested on, next to this repo: branch
-# adventures-sync-2026-11-08 (upstream master of 2026-11-08 merged into the adventures branch, with the MoE expert cache and
-# --moe-cache-max-batch). Earlier defaults: LLAMA_REF=known-good-2026-11-08-merged (the cache as merged, before the
-# sync) and LLAMA_REF=known-good-2026-11-08-premerge (the cache PR before its merge).
+# adventures-sync-2026-11-08-fattn-rows, i.e. adventures-sync-2026-11-08 (upstream master of 2026-11-08 merged into the
+# adventures branch, with the MoE expert cache and --moe-cache-max-batch) plus the fix for quantized K/V read through
+# kv_rows (docs/llama-cpp-builds.md). Keep ADV_REF equal to the "default" row of config/llama-builds.conf.
+# Earlier defaults: 1f6e660c4 (the sync without the fix: Gemma 4 breaks in long replies with a q8_0 cache),
+# known-good-2026-11-08-merged and known-good-2026-11-08-premerge.
 ADV_REPO=https://github.com/ricardodeazambuja/llama.cpp
-ADV_REF=1f6e660c4fc5825e6ece280b771aef3c769b91b8
+ADV_REF=7f25ef2089e45ef2c626914e2b3b8f537acbcea5
 [ -z "${LLAMA_REPO:-}" ] && LLAMA_REF="${LLAMA_REF:-$ADV_REF}"
+# The server target downloads its web UI from Hugging Face for the build number (the commit count). The fix commit
+# is one past the sync, whose UI release (b12474) is the one its asset check expects; the next release fails it.
+[ "$LLAMA_REF" = "$ADV_REF" ] && export HF_UI_VERSION="${HF_UI_VERSION:-b12474}"
 SRC_DIR="${SRC_DIR:-$REPO_ROOT/../llama.cpp}"
 LLAMA_REPO="${LLAMA_REPO:-$ADV_REPO}"
 PATCH="${PATCH:-}"

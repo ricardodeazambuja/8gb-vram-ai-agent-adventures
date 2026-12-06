@@ -8,7 +8,7 @@
 > | Where it lives | experts of 23 of 30 layers in RAM, everything else on the GPU (7.0 GB VRAM) |
 > | Context | 64K (as we run the base Gemma in pibench) |
 > | Generation | **17–18 tok/s** (the base Gemma file: 30.0 with `scripts/llm`'s expert cache, ~23.5 with the static split) |
-> | Prompt processing | ~350 tok/s (16K-token prompt) |
+> | Prompt processing | ~350 tok/s (16K-token prompt), measured before the 2026-12-06 fix; that fix makes Gemma 4 26B's long replies correct again and costs Gemma ~20% of prompt speed ([why](../llama-cpp-builds.md)) |
 > | Code check | correct twice, 0/500 wrong, 2.2K–2.4K tokens |
 > | [pibench](../pibench.md) | **17/18 solved** (98% of hidden tests), **47% less thinking** than the base, 5.5 min median per run |
 > | [Vision probe](../vision-probe.md) | not run |

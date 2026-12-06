@@ -39,6 +39,11 @@ the MoEs plus those five, which all loaded. These four logs came from an earlier
 
 ## 2026-11-08: the full upstream sync (`1f6e660c4`)
 
+> **Missed: this build broke Gemma 4 26B and ThinkingCap in long replies** (`<|channel>thought` loops after about
+> a thousand tokens). Every check here used short answers. The cause was our fork's in-place q8_0 flash-attention
+> loader, which ignored upstream's new `kv_rows`. Fixed on 2026-12-06 at `7f25ef208`:
+> [llama-cpp-builds.md](../../docs/llama-cpp-builds.md). A build check now includes `bench/quickcheck/leakcheck.py`.
+
 The fork's `adventures-sync-2026-11-08` branch, upstream master merged into the default build
 ([speed and agent-loop checks](../moe-cache/README.md#the-full-upstream-sync-experimentalstep19-2026-11-08)).
 [`sync.txt`](logs/sync.txt), Chrome closed: **all 25 pass, with the same answers, tool calls, picture counts and
