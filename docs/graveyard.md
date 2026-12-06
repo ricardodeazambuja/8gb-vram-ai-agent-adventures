@@ -101,7 +101,7 @@ crash. Always check that it *generates*, not just that it stays alive.
 **Tried (2026-10-31):** an idea from the [Parallel Language Models](https://arxiv.org/abs/2610.26693) paper, which
 reports 46.5% more accepted tokens per call at comparable quality: keep a drafted token if the main model finds it
 likely, not only if it matches exactly. On Gemma 4 26B with its MTP head, n-max 2, temperature 1.0, on the fork's
-experiment branch [`relaxed-accept`](https://github.com/ricardodeazambuja/llama.cpp/tree/relaxed-accept)
+experiment branch [`relaxed-accept`](https://github.com/ricardodeazambuja/llama.cpp/tree/archive/relaxed-accept)
 ([harness](../bench/relaxed/run_relaxed.py)). The rule keeps a drafted token when the target gives it at least τ
 times the probability of its top choice, and turns off once a grammar is active.
 
