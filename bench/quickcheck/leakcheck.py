@@ -101,8 +101,18 @@ ap.add_argument("--repeats", type=int, default=2)
 ap.add_argument("--quick", action="store_true",
                 help="for bisecting: the short prompt 3 times, the tool call 3 times, the pi chat 2 times (~6 min)")
 ap.add_argument("--no-tools", action="store_true", help="skip the tool call (models without OpenAI tool calls)")
+ap.add_argument("--tool-only", type=int, metavar="N",
+                help="only the tool call (the write-a-big-file one), N times: to count how often a model loops on it")
 a = ap.parse_args()
 clean = total = 0
+if a.tool_only:
+    for rep in range(a.tool_only):
+        total += 1
+        clean += judge(f"tool call try {rep + 1}",
+                       ask(a.port, [{"role": "system", "content": "You are a helpful coding assistant."},
+                                    {"role": "user", "content": TOOL_PROMPT}], [WRITE_TOOL], 8000))
+    print(f"== leakcheck: {clean}/{total} clean")
+    raise SystemExit
 if a.quick:  # Gemma on a bad build fails ~40% of these each (2026-12-05), so 8 clean ones mean a good build
     PROMPTS[:] = PROMPTS[:1]
     a.repeats = 3

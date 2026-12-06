@@ -25,6 +25,16 @@ The helpers run their [smoke tests](../smoke/README.md). LFM3-Audio is only star
 calls (pi reaches it through a shim), so it gets only the chat test. Use the quick check after a build or launcher
 change. For speed and code quality there are [`recheck/`](../recheck/README.md) and pibench.
 
+## 2026-12-06: long replies on the top agent models (`results/2026-12-06-top-leak/`)
+
+`leakcheck.py --quick` (8 long requests each) on the default build `d83966aea`, Qwen4 on its own build: Flint,
+Bolt, Qwen3.6, Qwen4, Qwen3.8 distill, LFM2.5, Ornith and Bonsai 2 **8/8 clean**. Gemma and ThinkingCap were
+8/8 on the same build just before (`results/2026-12-06-adventures-leak/`). Groot 7/8: once, asked to write a
+three.js scene with the write tool, it wrote some code and then repeated a `// -----` comment line until the
+8000-token cap. **That's the model, not the build** (`groot-toolcall-ab.txt`, `leakcheck.py --tool-only 8`): the
+current build 8/8, the pre-merge build `84137489b`, from before upstream's `kv_rows`, 7/8 with the same loop. So
+about 1 in 10 on this prompt either way.
+
 ## 2026-12-06 (`results/2026-12-06/`): the fixed build
 
 On fork commit `7f25ef208` (the 2026-11-08 sync plus the kv_rows fix, [llama-cpp-builds.md](../../docs/llama-cpp-builds.md)),

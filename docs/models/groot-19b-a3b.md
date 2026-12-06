@@ -14,6 +14,10 @@
 > | [Vision probe](../vision-probe.md) | 74% overall: OCR and CAD fine, boxes poor |
 > | [Security audit](../security.md) | clean |
 > | Launch | `scripts/llm groot` |
+>
+> **Known quirk (2026-12-06):** asked to write one big file, about 1 in 10 times it starts repeating a
+> `// -----` comment line until it runs out of tokens. Same on older builds, so it's the model:
+> [quickcheck](../../bench/quickcheck/README.md#2026-12-06-long-replies-on-the-top-agent-models-results2026-12-06-top-leak).
 
 ## What is it?
 
