@@ -147,7 +147,32 @@ different files. Build with `HF_UI_VERSION=b<number>` set to the release the pin
    every model kept working while we tested, and every comparison changed only the build.
 4. **Rule suspects out with evidence before chasing the likeliest.** The obvious suspects, the projector, the
    expert cache and upstream's Gemma-only change, all looked plausible and were all wrong. Each was ruled out
-   with an A/B test, and then a bisect found the commit.
+   with an A/B test. A `git bisect` over upstream found nothing (pure upstream was clean at both ends), so we
+   swapped directories between the fork and pure upstream (`src/`, `ggml/`, `ggml-cuda/`). That pointed at
+   the fork's CUDA code. Then runtime switches (KV type, flash attention) narrowed it to the q8_0 loader.
 5. **A pin is only as good as its check.** Our pins existed (`ADV_REF` in `build-llama-cuda.sh`), but nothing
-   checked the binary actually in use, and a rebuild could silently fetch different web-UI files. The launchers
-   now compare `llama-server --version` with the pin (see below).
+   checked the binary actually in use, and a rebuild could silently fetch different web-UI files. `scripts/llm`
+   now compares the running server's `/props` `build_info` with `config/llama-builds.conf` and warns on a
+   mismatch. `scripts/llm status` shows it too.
+6. **Our fork-only kernels are where a merge breaks silently.** The fork carries its own copies of upstream code
+   paths (here PrismML's in-place q8_0/q4_0 flash-attention loader). Upstream added a parameter (`kv_rows`) and
+   updated its own copy. Ours still compiled and passed every test, because upstream's tests never reach our
+   shapes. **Merge checklist:** (a) in the upstream range, look for ops that gained sources or parameters
+   (`src[N]`, new op params, new fields in kernel argument structs): `git log -p A..B -- ggml/src/ggml.c
+   ggml/include/ggml.h`. (b) For each, grep the fork-only commits for kernels on the same op. (c) Add
+   `test-backend-ops` cases at our kernel's shapes and types (here D=128/256, q8_0/q4_0) and run them on CUDA.
+   (d) Run `leakcheck.py --quick` on Gemma and ThinkingCap, which use a sliding window, not just short checks.
+
+## Testing a candidate build without touching the default
+
+- One worktree per candidate: `git -C ../llama.cpp worktree add ../llama.cpp-<name> <commit>`. Start a model on
+  it with `ADV_LLAMA=$(cd ../llama.cpp-<name> && pwd) scripts/llm <model>` (`QWEN4_LLAMA` for Qwen4). The pin
+  check will warn, which is expected.
+- Build it with the conda toolchain. System gcc 11 with nvcc fails with "parameter packs not expanded":
+  `mamba run -n llamacpp-cuda cmake -S . -B build -G Ninja -DGGML_CUDA=ON -DCMAKE_CUDA_HOST_COMPILER=$CXX`, the
+  same flags `scripts/build-llama-cuda.sh` uses. Set `HF_UI_VERSION` if the build number has moved (next
+  section).
+- Compare builds with `bench/quickcheck/buildcompare.sh`. Set `QUICK_OUT` to a fixed folder: the default
+  folder name contains the date, and a run past midnight splits its results in two.
+- `bench/quickcheck/bisect-step.sh` is a ready `git bisect run` step (build, Gemma, `leakcheck --quick`).
+
