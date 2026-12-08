@@ -124,12 +124,38 @@ Unsloth's chat template differs from Qwen's `chat_template.jinja` in one place: 
 on 180 combinations of conversation, effort, `preserve_thinking`, generation prompt and tools, both produce
 identical text ([`render_cmp.py`](../../bench/audits/2026-12-04/render_cmp.py)).
 
+## Unsloth's guide
+
+[Unsloth's Qwen4 page](https://unsloth.ai/docs/models/qwen4) (read 2026-12-07; it says last updated 2026-12-04).
+Their numbers, not verified. What we already do matches it: thinking-mode sampling, the four efforts, the n-gram
+table kept off the GPU (they use `-ot per_layer_token_embd=CPU`; we leave it on disk with `--lazy-mode auto`), the
+projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-cpu-moe`, `-ot …exps=CPU`). The rest:
+
+- **Thinking off samples differently:** temp 0.7, top-p 0.8, top-k 20, min-p 0, presence penalty 1.5 (see Gotchas).
+- **A smaller quant may decode faster here.** Our decode is bound by reading experts from RAM. Their table gives
+  14.4 GB of experts for `UD-IQ3_XXS` (28.7 GB download) against 17.7 GB for our `UD-IQ4_XS`. Accuracy (GSM8K,
+  MATH-500, CRUXEval-O, MMLU-Pro; 300 questions × 4, thinking on): BF16 95.3%, `UD-IQ4_XS` 95.2%, `UD-IQ2_XS` 93.8%,
+  `UD-IQ1_S` 89.6%; `UD-IQ3_XXS` isn't in that table. Untested here ([up-next](../up-next.md)).
+- **Expert cache:** a table on the page shows decode with and without `--moe-cache-mib` at 95 vs 53 tok/s for
+  8 GB, 127 vs 70 for 16 GB, with no GPU, quant or context given. We measured 25.5 vs 25.3 on the laptop (above);
+  their gain doesn't carry over to a laptop GPU with experts in RAM, at least not with our settings.
+- **MTP:** they recommend draft depth 2 (`--spec-type draft-mtp --spec-draft-n-max 2`), about 1.3× faster, with
+  acceptance ~0.89 at depth 1, 0.68 at 2 and ~0.5 at 3 (RTX 5090, M5 Max, A100). Here even depth 1 was slower, since
+  each verified token reads more experts from RAM; depth 2 should be worse. Retry only once #33673 is fixed.
+- **Higher-precision n-gram table:** `--ple <file>` swaps it; their `engram-Q8_0` (21.8 GB, vs our IQ4_NL 11.5 GB)
+  cut mean KLD by ~6% on `UD-Q4_K_XL`, no speed number. It's read from disk, so it costs disk, not VRAM.
+- **The smallest quants loop:** for `UD-IQ1_S`, `UD-IQ1_M` and `UD-IQ2_XXS` they use min-p 0.01 and presence
+  penalty 1.5.
+
 ## Gotchas
 
 - **`reasoning_effort` must be `low`, `high`, `xhigh` or `off`.** pi's default thinking level is `medium`, which the
   server rejects with HTTP 400. `config/pi-provider.json` maps pi's levels (minimal/low → low, medium/high → high,
   xhigh → xhigh), and pibench copies that map into its own config.
 - **`preserve_thinking` defaults to true**: earlier turns' reasoning stays in the prompt.
+- **Sampling is set for thinking.** The launcher sets the server's sampling once, with the thinking-mode values. A
+  request with `reasoning_effort` `off` should use temp 0.7, top-p 0.8, presence penalty 1.5 (Unsloth's page):
+  send them in the request, or start the server with `TEMP=0.7 TOP_P=0.8 PRESENCE_PENALTY=1.5`.
 - **Different llama.cpp build** from every other model (see Install). Bonsai 2, Dory and LocateAnything need the
   default build, so the two coexist.
 - `--lazy-mode auto` needs mmap (the default). With `--load-mode none` or `--no-mmap` the 11.5 GB table would have
