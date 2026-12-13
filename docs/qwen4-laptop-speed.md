@@ -626,7 +626,14 @@ All non-root probes ran on `../llama.cpp-qwen4-laptop` (`e91b23f4a`, upstream `b
   - **Hard physical-core pinning (`taskset -c 0,1,2,3,4,5` at `NCMOE 40`):** Slower (`27.77 ± 0.45` vs `29.59 tok/s`, GPU also cooler/slower at `1,485 MHz` med + CUDA/OS thread contention on cores 0–5). Drop hard `taskset` pinning from C2.
 - **P1a (root read-only, [`root-readonly-20261213.txt`](../bench/qwen4-speed/raw/root-readonly-20261213.txt)):**
   - **RAM (`dmidecode -t memory`):** 2 × 16 GB **dual-channel, dual-rank (`Rank: 2`) DDR4-2667 MT/s** (Samsung `M471A2K43CB1-CTD` + Micron `16ATF2G64HZ-2G6J1`). Theoretical peak = `42.67 GB/s`, so Phase 1's `37.5 GB/s` is **87.9%** of peak.
-  - **Dell thermal mode (`smbios-thermal-ctl`):** Currently **`Balanced`** (supports `Balanced`, `Cool Bottom`, `Quiet`, `Performance`). [`probe_root_p1b_p2.sh`](../bench/qwen4-speed/probe_root_p1b_p2.sh) (`perf stat` dTLB + `Balanced` vs `Performance` vs `max_perf_pct=75`, self-reverting) is ready on disk for a future `peekexec` run.
+  - **Dell thermal mode (`smbios-thermal-ctl`):** Currently **`Balanced`** (supports `Balanced`, `Cool Bottom`, `Quiet`, `Performance`).
+- **P1b + P2 (root probe, [`probe_root_p1b_p2.sh`](../bench/qwen4-speed/probe_root_p1b_p2.sh) → [`root-p1b-p2-20261213.txt`](../bench/qwen4-speed/raw/root-p1b-p2-20261213.txt)):**
+  - **CPU `perf stat` (`NCMOE 40`, `tg128 r=2`, `-t 6`, 11.87 s):** `IPC = 1.11` (`234.9B` insns / `212.4B` cycles), L1d miss `6.49%`, LLC miss `46.08%`, **`dTLB-load-misses = 0.09%`** (`42.16M` misses ≈ ~0.6% of cycles). **Drops 2 MiB huge pages (`MADV_HUGEPAGE`) from C2** — dTLB walks are negligible, whereas the low `1.11 IPC` confirms AVX2 compute inefficiency (Port-5 `vpshufb` + 6-bit scale unpacking) + barrier spin-wait as the real CPU bottleneck.
+  - **Thermal mode & CPU turbo cap (`NCMOE 40`, `tg256 r=2`, `-t 6`):**
+    - `Balanced + max_perf_pct=100`: **`30.18 ± 0.16 tok/s`** (`GPU 1,680 MHz` med, `66.4 W`, `68 °C`, `end CPU 67 °C`).
+    - `Performance + max_perf_pct=100`: **`30.15 ± 0.17 tok/s`** (`GPU 1,680 MHz` med, `67.1 W`, `70 °C`, `end CPU 70 °C`) — identical on ~17 s bursts (`Performance` fans only help on multi-minute sustained heat soak).
+    - `Performance + max_perf_pct=75`: **`25.33 ± 0.57 tok/s` (−16.0%!)** (`GPU 1,298 MHz` med, `46.4 W`, `69 °C`, `end CPU 62 °C`). **Drops CPU turbo capping from C1** — slowing CPU experts both directly slows the CPU half *and* widens GPU idle gaps between splits, causing the GPU boost governor to drop from `1,680 → 1,298 MHz` (a compounding feedback loop that also explains the 885 MHz drop when CPU was heavily heat-throttled, and means **C2**'s faster CPU kernels will give a double win by keeping GPU clocks higher too!).
+    - Reverted cleanly to `Balanced` and `max_perf_pct=100`.
 
 #### Stage 2 implementation & acceptance results (2026-12-13)
 
