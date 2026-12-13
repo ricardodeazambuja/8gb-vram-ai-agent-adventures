@@ -150,8 +150,8 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 ## Gotchas
 
 - **`reasoning_effort` must be `low`, `high`, `xhigh` or `off`.** pi's default thinking level is `medium`, which the
-  server rejects with HTTP 400. `config/pi-provider.json` maps pi's levels (minimal/low → low, medium/high → high,
-  xhigh → xhigh), and pibench copies that map into its own config.
+  server rejects with HTTP 400. `config/pi-provider.json` maps pi's levels (`minimal`/`low`/`medium` → `low`, `high` → `high`,
+  `xhigh` → `xhigh`; `medium` was switched from `high` to `low` on 2026-12-13 after `low` scored 18/18 on pibench in 32% less batch time), and pibench copies that map into its own config.
 - **`preserve_thinking` defaults to true**: earlier turns' reasoning stays in the prompt.
 - **Sampling is set for thinking.** The launcher sets the server's sampling once, with the thinking-mode values. A
   request with `reasoning_effort` `off` should use temp 0.7, top-p 0.8, presence penalty 1.5 (Unsloth's page):

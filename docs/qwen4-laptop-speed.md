@@ -672,7 +672,7 @@ Ran the full quality suite on the Stage 2.5 defaults (`b344b48b1`, 64K, `-ub 409
 | `pibench` `reasoning_effort=low` (18 tasks, A3) | — | **18/18** (**162/162 = 100%**), **1.1 min med** | Total batch **32% faster** (`24.5` vs `36.0 min`), 0 timeouts, 0 API errors, 135 tool calls (7.5/job), 19 tool errors (vs 27), 1.5K thinking chars/job, peak ctx `13,886` ([`pibench-stage2p5-low.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-low.txt)) |
 | Vision probe (12 images, CPU `--mmproj`) | 97% any format (78% pixels), 37 s med | **100%** any format (73% pixels), **34 s med** | OCR 100%, Understanding 100%, CAD 100%, Boxes 100% any format (`IoU 0.957–0.968`), 414 tok med ([`vision-stage2p5.txt`](../bench/qwen4-speed/raw/vision-stage2p5.txt)) |
 
-- **A3 takeaway:** `reasoning_effort=low` solved **all 18/18 tasks (100% of hidden tests)** while cutting total batch wall time by **32%**, thinking chars by **52%**, and peak context by **44%** (`13.9K` vs `24.9K`), making it a strong candidate for Pi's default `medium` mapping in [`config/pi-provider.json`](../config/pi-provider.json).
+- **A3 takeaway (applied 2026-12-13):** `reasoning_effort=low` solved **all 18/18 tasks (100% of hidden tests)** while cutting total batch wall time by **32%**, thinking chars by **52%**, and peak context by **44%** (`13.9K` vs `24.9K`). Pi's default `medium` mapping in [`config/pi-provider.json`](../config/pi-provider.json) is now set to `"low"` (`high` and `xhigh` remain selectable via `--thinking high` / `xhigh`).
 
 #### Stage 3 — C2 Coffee Lake AVX2 `MUL_MAT_ID` + `GGML_OPENMP=OFF` (2026-12-13)
 

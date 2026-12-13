@@ -23,10 +23,10 @@ Read this file first on any restart.
     - 32K prefill / 3.6K tool: **`687.98 tok/s / 6.03 s`** (`t1` decode `35.41`, `t2` `34.39 tok/s`)
     - 48K code decode (512 tok, t1 / t2) / tool: **`35.33 / 34.01 tok/s`** (**+6.1% / +5.9%** vs Stage 2.5, **+120.5% / +116.9% = 2.21× / 2.17× vs `base`!**) / **`6.48 s`** on `4,010` tok (`618.8 tok/s`, **+5.1%** per-token vs Stage 2.5's `588.7 tok/s`)
     - Peak VRAM: **`5,265 MiB` server (`5,731 MiB` total)** — zero extra RAM or VRAM; GPU SM **`1,560–1,598 MHz`** med (up from `1,530–1,545 MHz` in Stage 2.5), max `76–77 °C`.
+- Pi default thinking level: `config/pi-provider.json` now maps `qwen4-35b-a3b` `medium → low` (synced to `~/.pi/agent/models.json`; `high` and `xhigh` remain selectable).
 - Numbers: `python3 bench/check_numbers.py` and `python3 utils/check_docs.py` both pass.
 - Downloads: ~196 GiB of superseded/unused models deleted on 2026-12-13 (disk 268 GiB free, 71% used on `/dev/sda1`); `UD-IQ4_XS` (both shards) and `mmproj-F16.gguf` remain intact.
 
 ## Next / optional follow-ups (waiting on the user)
 
-1. **Pi thinking-level default (`config/pi-provider.json`):** Decide whether to map Pi's default `medium` thinking level to `low` instead of `high` (since `pibench` `low` scored **18/18, 100%** in `1.1 min` median / 32% faster total batch with half the thinking tokens and context).
-2. **Stage 3 — C3 vs C4a decision:** Run a 5-min CUDA-event per-op GPU breakdown on `2a2acdc4c` (MTP1 + GPU `blk.40`) to decide whether **C3** (async CPU/GPU intra-layer overlap for `shexp` + pinned spin sync) or **C4a** (double-buffered PCIe H2D upload for prefill, fitting comfortably in the `~2 GiB` VRAM headroom) has higher ROI next.
+- **Stage 3 — C3 vs C4a decision:** Run a 5-min CUDA-event per-op GPU breakdown on `2a2acdc4c` (MTP1 + GPU `blk.40`) to decide whether **C3** (async CPU/GPU intra-layer overlap for `shexp` + pinned spin sync) or **C4a** (double-buffered PCIe H2D upload for prefill, fitting comfortably in the `~2 GiB` VRAM headroom) has higher ROI next.
