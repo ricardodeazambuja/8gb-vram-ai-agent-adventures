@@ -285,6 +285,58 @@ Probes that need a new GGUF (UD-IQ3_XXS, the CodeMTP head) wait for its pin and 
 
 **Exit:** each probe gives "works here, measured +X%", "no gain", or "can't tell, because …".
 
+### Phase 4 results (2026-12-12/13)
+
+**Quality guardrail, calibrated first.** [`kl_check.sh`](../bench/qwen4-speed/kl_check.sh) runs `llama-perplexity`
+over a fixed text (llama.cpp docs at `7fd00690b`, 8 chunks of 2048 tokens) and compares each config's token
+distributions with our build's at `-ub 1024`. Changing nothing but the batch size on our own build (`-ub 512`)
+already gives a mean KL divergence of 0.040 and the same top token 94.6% of the time: this model's outputs are
+that sensitive to the order of the sums. That's the noise floor.
+
+| Config vs our build | Perplexity ratio | Mean KLD | 99% KLD | Same top token |
+|---|---:|---:|---:|---:|
+| Our build, `-ub 512` (noise floor) | 0.9987 ± 0.0045 | 0.0399 | 0.539 | 94.6% |
+| Upstream `b344b48b1` | 0.9987 ± 0.0046 | 0.0410 | 0.583 | 94.4% |
+
+**1. Upstream build: works here.** Measured gains in phase 2, quality at the noise floor ([`raw/kl-up1213.txt`](../bench/qwen4-speed/raw/kl-up1213.txt),
+[`raw/kl-base-ub512.txt`](../bench/qwen4-speed/raw/kl-base-ub512.txt)).
+
+**2. Bigger prefill batches: works here.** Upstream build, one run each, `ctx16k` and `agentic32k` workloads
+(tags `u-ub*` in the ledger). "Day VRAM" = the server's own peak + the ~1.7 GB the desktop takes by day.
+
+| Config | Context | Prefill 16K | Prefill 32K | Tool result (3.5K) | Decode 16K / 32K | Day VRAM |
+|---|---|---:|---:|---:|---:|---:|
+| upstream default (`-ub 1024`, NCMOE 38) | 128K | 281 tok/s | 280 | 14.35 s | 23.0 / 22.8 | 7.1–7.2 GB |
+| `-ub 2048`, NCMOE 38 | 128K | 423 | 420 | 9.48 s | 23.3 / 22.6 | 7.3 GB |
+| `-ub 2048`, NCMOE 40 | 128K | 426 | 421 | 9.52 s | 23.0 / 22.1 | 6.5 GB |
+| `-ub 4096`, NCMOE 40 | 128K | 584 | 575 | 6.97 s | 19.5 / 20.7 (one run, to recheck) | 7.1 GB |
+| `-ub 4096`, NCMOE 40 | 64K | 583 | 575 | 6.97 s | 22.7 / 22.1 | 6.0 GB |
+
+`-ub 2048` at 128K fits on the upstream build (it didn't on ours: upstream uses ~400 MiB less VRAM) and makes
+prefill 1.5× faster with no cost to decode. `-ub 4096` doubles prefill and halves the time to read a tool result.
+At 128K that needs NCMOE 40 and its one decode measurement was low; at 64K it fits with VRAM to spare,
+enough to put 2–3 expert layers back on the GPU. The phase 1 model predicted 452 and 665 tok/s for
+`-ub 2048` and `4096` at 16K; measured 423 and 584.
+
+**3. MTP: works here now, at depth 1.** Upstream build, the model's own MTP head, its experts on the CPU
+(`--spec-type draft-mtp -ot blk\.40\.ffn_.*_exps=CPU`), one run each against upstream without MTP:
+
+| Config | Prose decode | Agentic 32K code decode | Turn 2 decode | Draft accepted (prose / code) | VRAM peak |
+|---|---:|---:|---:|---:|---:|
+| no MTP (upstream) | 24.15 tok/s | 22.84 | 22.40 | | 5,775–5,896 MiB |
+| depth 1 | 25.82 (+7%) | 27.09 (+19%) | 26.29 (+17%) | 68% / 92% | 6,585 |
+| depth 1, `--spec-draft-p-min 0.5` | 25.68 (+6%) | 27.22 (+19%) | 25.51 (+14%) | 80% / 95% | 6,585 |
+| depth 2 | 22.20 (−8%) | 25.63 (+12%) | 24.53 (+10%) | 45% / 70% | 6,587 |
+
+On our old build the same depth-1 setup was 2% slower, with about the same acceptance (90%), so the draft
+and verify steps got cheaper, not the draft better. Upstream changed both the MTP path (#33778, #33702) and the
+GPU kernels (the fusions); I didn't isolate which matters. The phase 1 model's range (+11% to +42%) holds for code. Depth 2 no longer
+crashes (#33673 is still open, but this build ran it), but the second token is right too rarely to pay.
+Two costs: ~700 MiB more VRAM (the MTP context's compute buffer), which puts the 128K default at ~7.9 GB by day,
+too close to 8; and greedy text changes, as with any change of batch shape here (`-ub 2048` alone changes
+it too), so token identity can't be the check: both builds are deterministic run to run, and the KL check
+above is the guardrail.
+
 ## Phase 5: the implementation plan
 
 Written from phases 1–4: the ideas that survived, in order, each with its patch scope (fork branch, files),

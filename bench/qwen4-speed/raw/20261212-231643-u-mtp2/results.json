@@ -1,0 +1,65 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 12.75,
+    "prompt_n": 42,
+    "prompt_ms": 1427.545,
+    "prefill_tps": 29.42113908843504,
+    "gen_n": 256,
+    "decode_tps": 22.526740566154416,
+    "draft_n": 262,
+    "draft_accepted": 124,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\u2699\ufe0f\n\n## The Big Idea First\n\nImagine you're riding your bike and hit a steep hill. Your legs feel like jelly. Now imagine you could somehow make your legs spin *easier* but *more times* for each turn of the pedals. That's basically what gears do \u2014 they let you trade **force** for **speed** (or vice versa), so you're never stuck pedaling a ratio that's too hard or too easy.\n\n---\n\n## The Building Blocks\n\n### 1. The Chainrings (Front Gears)\n\nThe chainrings are the toothed circular discs attached to the pedals' crank arm. Most modern bikes have **2\u20133 chainrings** of different sizes:\n\n- A **big ring** (e.g., 42 teeth) \u2014 more teeth means each full pedal rotation pulls a lot of chain, which spins the rear wheel a long distance. Great for flat roads and going fast, but requires more leg force.\n- A **small ring** (e.g., 30 teeth) \u2014 fewer teeth, less chain pulled per rotation. Your legs feel easier, but you cover less distance per pedal stroke. Great"
+   },
+   {
+    "wall_s": 13.29,
+    "prompt_n": 43,
+    "prompt_ms": 1209.209,
+    "prefill_tps": 35.56043661600269,
+    "gen_n": 256,
+    "decode_tps": 21.163322087171643,
+    "draft_n": 279,
+    "draft_accepted": 115,
+    "text": "# The Glass Epistle\n\nThe bottle came in on a Tuesday, though he would not have known it was Tuesday except that the logbook said so, and the logbook was the only calendar he trusted.\n\nEzekiel Marsh had been keeper of the Dunmore Light for eleven years\u2014four months longer than his predecessor, old Calloway, who had gone mad in his last year and walked into the sea on a morning so calm the water looked like poured glass. Ezekiel had found Calloway's shoes on the rocks below, side by side, as though the man had simply set them down and stepped out of himself.\n\nThe routine was a kind of liturgy. At dawn he checked the lamp housing, polished the Fresnel lens with its nested rings of hand-blown glass, wound the clockwork that turned the beam. At midday he ate whatever the larder allowed\u2014eggs, bread, the occasional tinned peach\u2014and read the almanac or the few paperbacks he'd brought with him. At dusk he lit the lamp. At night he listened.\n\nThe sea talked in shifts. A whisper against the rocks. A long, dragging breath when the tide pulled out through the shingle. Sometimes, in the smaller hours,"
+   },
+   {
+    "wall_s": 12.68,
+    "prompt_n": 38,
+    "prompt_ms": 1164.29,
+    "prefill_tps": 32.63791667024539,
+    "gen_n": 256,
+    "decode_tps": 22.20136744751923,
+    "draft_n": 261,
+    "draft_accepted": 123,
+    "text": "# The Water Cycle: Step by Step\n\nThe water cycle (hydrological cycle) describes the continuous movement of water on, above, and below Earth's surface. It's driven by solar energy and gravity, and it never truly stops \u2014 water is simply recycled through the same systems that have operated for billions of years.\n\n---\n\n## Step 1: Evaporation\n\nSolar radiation heats water surfaces \u2014 oceans, lakes, rivers \u2014 converting liquid water into water vapor that rises into the atmosphere. Plants contribute through **transpiration**, releasing vapor from their leaves. Together, this is called **evapotranspiration**.\n\n**Tropical climate example:** In the Amazon Basin, intense equatorial solar input drives massive evaporation from both the dense canopy and river systems. The Amazon itself releases roughly 20 billion tonnes of water vapor into the atmosphere daily \u2014 more than any other river on Earth. This vapor feeds rainfall not just locally but across South America, thousands of kilometers away.\n\n**Desert climate example:** In the Sahara, evaporation is extreme at the surface \u2014 temperatures exceed 50\u00b0C \u2014 but free water is scarce. Most evaporation comes from the few wadis (dry riverbeds) after rare rain events and from shallow groundwater reaching the surface. The"
+   }
+  ]
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 136.83,
+   "prompt_n": 31992,
+   "prompt_ms": 116826.921,
+   "prefill_tps": 273.8409925226053,
+   "gen_n": 512,
+   "decode_tps": 25.62880344483217,
+   "draft_n": 425,
+   "draft_accepted": 298,
+   "text": "Here is the implementation of `llama_batch_stats` along with a unit test. \n\n### C++ Implementation\n\n```cpp\n#include <vector>\n#include <algorithm>\n#include <limits>\n#include <map>\n\n// Structure to hold the statistics for a single sequence\nstruct llama_seq_stats {\n    uint32_t n_tokens = 0;\n    llama_pos min_pos = std::numeric_limits<llama_pos>::max();\n    llama_pos max_pos = std::numeric_limits<llama_pos>::min();\n};\n\n// Structure to hold the overall batch statistics\nstruct llama_batch_stats {\n    uint32_t n_logits = 0;\n    std::map<llama_seq_id, llama_seq_stats> seq_stats;\n};\n\nllama_batch_stats llama_batch_stats(const llama_batch & batch) {\n    llama_batch_stats stats;\n\n    // Iterate over all tokens in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // Count tokens that request logits\n        if (batch.logits && batch.logits[i]) {\n            stats.n_logits++;\n        }\n\n        // Iterate over all sequence IDs associated with the current token\n        for (int32_t s = 0; s < batch.n_seq_id[i]; ++s) {\n            llama_seq_id seq_id = batch.seq_id[i][s];\n            \n            // Get or create the stats for this sequence\n            auto & s_stats = stats.seq_stats[seq_id];\n            \n            // Update token count and positions\n            s_stats.n_tokens++;\n            s_stats.min_pos = std::min(s_stats.min_pos, batch.pos[i]);\n            s_stats.max_pos = std::max(s_stats.max_pos, batch.pos[i]);\n        }\n    }\n\n    return stats;\n}\n```\n\n### Unit Test\n\nHere is a short unit test using standard assertions to verify the logic. It tests a batch with two sequences, where one token belongs to both sequences (coupled), and checks the logits count.\n\n```cpp\n#include <cassert>\n#include <vector>\n#include <iostream>\n\n// Mocking necessary types if not already available in your test environment\n// typedef int32_t llama_pos;\n// typedef int32_t llama_seq_id;\n// struct llama_batch { ... };\n\nvoid test_llama_batch_stats() {\n    // Setup a mock batch:"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 35.57,
+   "prompt_n": 3497,
+   "prompt_ms": 14729.494,
+   "prefill_tps": 237.41480868249783,
+   "gen_n": 512,
+   "decode_tps": 24.53426781846812,
+   "draft_n": 433,
+   "draft_accepted": 294,
+   "text": "Here is the implementation of the helper function `llama_memory_recurrent_free_unused_cells`, along with a full doc comment and a unit test.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * @brief Scans the recurrent memory cells and frees any cells that were never used by a sequence.\n * \n * This function iterates through the internal cell array of the recurrent memory.\n * If a cell is found to be empty (pos == -1) and has no associated sequence IDs,\n * it is considered unused. The function ensures the 'used' counter is decremented\n * appropriately if such cells were previously counted (though typically unused cells\n * shouldn't be). It also updates the 'head' pointer to optimize future allocations\n * by pointing to the first available free slot.\n * \n * @param mem The recurrent memory instance to clean.\n * @return uint32_t The number of unused cells that were identified and processed.\n */\nuint32_t llama_memory_recurrent_free_unused_cells(llama_memory_recurrent & mem) {\n    uint32_t n_freed = 0;\n    uint32_t first_free_idx = mem.size;\n\n    // Iterate over all cells in the memory\n    for (uint32_t i = 0; i < mem.size; ++i) {\n        auto & cell = mem.cells[i];\n\n        // Check if the cell is effectively unused\n        // A cell is unused if it has no position assigned and no sequences attached\n        if (cell.pos == -1 && cell.seq_id.empty()) {\n            // If this cell was somehow marked as used (e.g. pos >= 0 but seq_id empty, \n            // though clear() sets pos to -1), we decrement the used counter.\n            // In standard operation, pos == -1 implies it's already not counted in 'used'.\n            if (cell.pos >= 0) {\n                mem.used--;\n                cell.pos = -1; // Ensure consistency\n            }\n            \n            n_freed++;\n\n            // Track the first free slot to update the head pointer\n            if (first_free_idx == mem.size) {\n                first_free_idx = i;\n            }\n        }\n    }\n\n    // Update the head pointer to the first available"
+  }
+ ]
+}

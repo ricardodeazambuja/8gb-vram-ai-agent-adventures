@@ -1,0 +1,65 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 11.39,
+    "prompt_n": 42,
+    "prompt_ms": 1420.625,
+    "prefill_tps": 29.564452265728114,
+    "gen_n": 256,
+    "decode_tps": 25.58678782562574,
+    "draft_n": 152,
+    "draft_accepted": 103,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\u2699\ufe0f\n\n## The Big Idea First\n\nImagine you're riding your bike and hit a steep hill. Your legs feel like jelly. Now imagine you could somehow make your legs spin *easier* but *more times* for each turn of the pedals. That's basically what gears do \u2014 they let you trade **force** for **speed** (or vice versa), so you're never stuck pedaling a ratio that's too hard or too easy.\n\n---\n\n## The Building Blocks\n\n### 1. The Chainrings (Front Gears)\n\nThe chainrings are the toothed circular discs attached to the pedals' crank arm. Most modern bikes have **2\u20133 chainrings** of different sizes:\n\n- A **big ring** (e.g., 42 teeth) \u2014 more teeth means each full pedal rotation pulls a lot of chain, which spins the rear wheel a long distance. Great for flat roads and going fast, but requires more leg force.\n- A **small ring** (e.g., 30 teeth) \u2014 fewer teeth, less chain pulled per rotation, so the wheel spins fewer times per pedal stroke. Easier on your legs"
+   },
+   {
+    "wall_s": 11.12,
+    "prompt_n": 43,
+    "prompt_ms": 1212.153,
+    "prefill_tps": 35.47406969252231,
+    "gen_n": 256,
+    "decode_tps": 25.821192394312085,
+    "draft_n": 152,
+    "draft_accepted": 102,
+    "text": "# The Glass Epistle\n\nThe bottle came in on a Tuesday, though he would not have known it was Tuesday except that the logbook said so, and the logbook was the only calendar he trusted.\n\nEzekiel Marsh had been keeper of the Dunmore Light for eleven years\u2014four months longer than his predecessor, old Calloway, who had gone mad in his last year and walked into the sea on a morning so calm the water looked like poured glass. Ezekiel had found Calloway's shoes on the rocks below, side by side, as though the man had simply set them down and stepped out of himself.\n\nThe routine was a kind of liturgy. At dawn he checked the lamp housing, polished the Fresnel lens with its nested rings of hand-blown glass, wound the clockwork that turned the beam. At midday he ate whatever the larder allowed\u2014eggs, bread, the occasional tinned peach\u2014and read the almanac or the few paperbacks he'd brought with him. At dusk he lit the lamp. At night he listened.\n\nThe sound of Dunmore was not silence. It was a layered thing: the breath of the swell against the reef, the cry of kittiwakes on the wind,"
+   },
+   {
+    "wall_s": 11.07,
+    "prompt_n": 38,
+    "prompt_ms": 1166.587,
+    "prefill_tps": 32.57365288658283,
+    "gen_n": 256,
+    "decode_tps": 25.8332672305613,
+    "draft_n": 151,
+    "draft_accepted": 104,
+    "text": "# The Water Cycle: Step by Step\n\nThe water cycle (hydrological cycle) describes the continuous movement of water on, above, and below Earth's surface. It's driven by solar energy and gravity, and it never truly stops \u2014 water is simply recycled through the same systems that have operated for billions of years.\n\n---\n\n## Step 1: Evaporation\n\nSolar radiation heats water surfaces \u2014 oceans, lakes, rivers \u2014 converting liquid water into water vapor that rises into the atmosphere. Plants contribute through **transpiration**, releasing vapor from their leaves. Together, this is called **evapotranspiration**.\n\n**Tropical climate example:** In the Amazon Basin, intense equatorial solar input drives massive evaporation from both the dense canopy and river systems. The Amazon itself releases roughly 20 billion tonnes of water vapor into the atmosphere daily \u2014 more than any other river on Earth. This vapor feeds rainfall not just locally but across South America, thousands of kilometers away.\n\n**Desert climate example:** In the Sahara, evaporation is extreme at the surface \u2014 temperatures exceed 50\u00b0C \u2014 but free water is scarce. Most evaporation here comes from the few permanent water bodies and from wadi (dry riverbed) pools after rare rain events. The air"
+   }
+  ]
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 135.78,
+   "prompt_n": 31992,
+   "prompt_ms": 116857.341,
+   "prefill_tps": 273.7697069454969,
+   "gen_n": 512,
+   "decode_tps": 27.0946382309057,
+   "draft_n": 266,
+   "draft_accepted": 245,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-batch.cpp` and `src/llama-kv-cache.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-batch.h\"\n#include <vector>\n#include <algorithm>\n#include <limits>\n\nstruct llama_batch_stats {\n    std::vector<int32_t> n_tokens_per_seq; // Count of tokens per sequence ID\n    int32_t n_logits;                      // Total tokens requesting logits\n    std::vector<llama_pos> min_pos;        // Minimum position per sequence ID\n    std::vector<llama_pos> max_pos;        // Maximum position per sequence ID\n};\n\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch, int32_t n_seq_max) {\n    llama_batch_stats stats;\n    \n    // Initialize statistics vectors based on the maximum number of sequences\n    stats.n_tokens_per_seq.assign(n_seq_max, 0);\n    stats.min_pos.assign(n_seq_max, std::numeric_limits<llama_pos>::max());\n    stats.max_pos.assign(n_seq_max, std::numeric_limits<llama_pos>::min());\n    stats.n_logits = 0;\n\n    // Iterate through all tokens in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Count tokens requesting logits\n        // In llama_batch, 'logits' is an int8_t array where non-zero indicates a request\n        if (batch.logits && batch.logits[i] != 0) {\n            stats.n_logits++;\n        }\n\n        // 2. Process sequence assignments\n        // A token can belong to multiple sequences (n_seq_id > 1)\n        const int32_t n_sid = batch.n_seq_id[i];\n        const llama_seq_id * sids = batch.seq_id[i];\n\n        for (int32_t s = 0; s < n_sid; ++s) {\n            const llama_seq_id seq_id = sids[s];\n\n            // Bounds check to prevent overflow if batch contains invalid IDs\n            if (seq_id >= 0 && seq_id < n_seq_max) {\n                stats.n_tokens_per_seq[seq_id]++;\n\n                // Update min/max positions for this sequence\n                // Note: batch.pos is 1D array of size n_tokens."
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 34.2,
+   "prompt_n": 3497,
+   "prompt_ms": 14745.492,
+   "prefill_tps": 237.1572274428008,
+   "gen_n": 512,
+   "decode_tps": 26.289720436347622,
+   "draft_n": 275,
+   "draft_accepted": 236,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify sequences that have never been used\n * (i.e., no cells are assigned to them) and explicitly frees their resources.\n * \n * This is useful for cleaning up sequence IDs that were allocated but never processed,\n * ensuring that internal state (like rs_idx) is reset and no memory leaks occur\n * in the recurrent state tracking.\n * \n * @param mem Pointer to the llama_memory_recurrent instance.\n * @param n_seq_max The maximum number of sequences to check.\n * @return The number of unused sequences that were processed/freed.\n */\nint32_t llama_memory_recurrent_clean_unused(llama_memory_recurrent * mem, int32_t n_seq_max) {\n    if (!mem) {\n        return 0;\n    }\n\n    int32_t n_freed = 0;\n\n    // Iterate through all possible sequence IDs up to n_seq_max\n    for (int32_t seq_id = 0; seq_id < n_seq_max; ++seq_id) {\n        bool is_used = false;\n\n        // Check if any cell in the memory is associated with this sequence ID.\n        // In llama-memory-recurrent.cpp, cells contain a set of seq_ids.\n        // We look for the first cell that claims this sequence.\n        for (const auto & cell : mem->cells) {\n            if (cell.has_seq_id(seq_id)) {\n                is_used = true;\n                break;\n            }\n        }\n\n        // If the sequence was never found in any cell, it is considered unused.\n        if (!is_used) {\n            // In the recurrent memory implementation, sequences track state via rs_idx.\n            // We ensure the index is reset to 0 (the initial state) for this sequence.\n            // Note: set_rs_idx is a private/internal method, but we are operating \n            // within the context of the memory module's logic.\n            mem->set_rs_idx(seq_id, 0);\n            \n            n_freed++;\n        }\n    }\n\n    if (n_f"
+  }
+ ]
+}
