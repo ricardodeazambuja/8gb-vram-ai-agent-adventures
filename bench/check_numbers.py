@@ -301,5 +301,9 @@ same("qwen4-speed phase 4: 10-minute decode median, 6 / 4 threads",
      tuple(round(statistics.median(r["decode_tps"] for r in _qs[t][0]["metrics"]["sustain"][0]), 1) for t in ("u-sustain-t6", "u-sustain-t4")),
      (23.3, 23.0))
 
+same("qwen4-speed phase 4: other MTP heads, prose / 32K code / turn 2 decode",
+     {t: _q4(t, ("prose_decode", "a32k_t1_decode", "a32k_t2_decode")) for t in ("u-mtp1-unsloth-q8", "u-mtp1-codemtp-bf16")},
+     {"u-mtp1-unsloth-q8": (23.58, 26.14, 26.18), "u-mtp1-codemtp-bf16": (22.45, 25.7, 23.42)})
+
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

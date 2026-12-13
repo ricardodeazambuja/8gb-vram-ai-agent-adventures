@@ -367,6 +367,21 @@ three no slower than the first three) while the package sits at 100 °C and is t
 with 4 threads 23.0 (21.7–23.3), 87% throttled. Heat costs no decode speed over 10 minutes: the CPU clocks
 down to ~2.4–2.8 GHz and the expert work still keeps up.
 
+**6. Other MTP heads: no gain.** Both downloaded heads replace the model's own MTP block (`blk.40`, Q5_K in the
+UD-IQ4_XS file). Stock llama.cpp only lets an extra shard replace the n-gram table, so a probe branch
+(`qwen4-laptop-mtp-shard`, commits `e91b23f4a`, `e76e2e94a`) lets a shard that holds an MTP block replace the model's
+whole block and ignores the shard's copies of `output`/`token_embd`. Greedy text stays the same as with the built-in
+head, so the main model is untouched; only the draft changes. Depth 1, one run each:
+
+| Head | Prose decode | Agentic 32K code | Turn 2 | Accepted: prose / code / turn 2 | VRAM peak |
+|---|---:|---:|---:|---:|---:|
+| built-in (Q5_K) | 25.82 tok/s | 27.09 | 26.29 | 68% / 92% / 86% | 6,585 MiB |
+| Unsloth `mtp-…-Q8_0` (same weights, Q8_0) | 23.58 | 26.14 | 26.18 | 63% / 88% / 88% | 6,701 |
+| CodeMTP (self-distilled for code, BF16) | 22.45 | 25.70 | 23.42 | 69% / 90% / 80% | 7,059 |
+
+Neither accepts more than the built-in head, and both cost more. CodeMTP is an older tensor layout (separate
+`hc_*_down` and `hc_*_inject`, which the model still loads), so it needed the second probe commit.
+
 ## Phase 5: the implementation plan
 
 Written from phases 1–4: the ideas that survived, in order, each with its patch scope (fork branch, files),
