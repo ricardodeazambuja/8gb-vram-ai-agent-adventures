@@ -1,0 +1,17 @@
+== decode
+RAM read best 37.5 GB/s; routed experts 494 MiB/token -> ceiling 72.4 tok/s
+NCMOE sweep: 30: 26.01, 34: 25.02, 38: 23.71, 40: 23.23 tok/s
+  one expert layer CPU instead of GPU: +0.465 ms/token; 38 CPU layers ~17.7 ms of 42.2 ms; the rest 24.5 ms
+  CPU expert phase alone would read at 29.3 GB/s
+threads: 1: 11.41, 2: 16.85, 3: 21.34, 4: 20.96, 5: 23.12, 6: 23.18, 8: 22.60, 12: 23.44 tok/s
+  1 thread reads experts at 5.9 GB/s (one thread can stream 22.88 GB/s)
+poll: 23.83±0.01, 23.74±0.16, 23.64±0.09 tok/s
+repack: 23.80±0.07, 23.05±0.48 tok/s
+graphs-on: 22.62±2.37 tok/s
+graphs-off: 23.64±0.40 tok/s
+GPU utilization during prose decode: median 52% -> GPU busy ~22 ms of a 42 ms token
+== prefill (16K prompt, -ub 1024)
+experts held on the CPU: ~18.8 GB (mean expert size x 256 x 38); PCIe H2D 6.5 GB/s
+  ub 1024: 15.6 ubatches x 2.89 s upload = 45.2 s of uploads for 16K tokens -> upload-bound ceiling 354 tok/s
+  ub 2048: 7.8 ubatches x 2.89 s upload = 22.6 s of uploads for 16K tokens -> upload-bound ceiling 708 tok/s
+  ub 4096: 3.9 ubatches x 2.89 s upload = 11.3 s of uploads for 16K tokens -> upload-bound ceiling 1416 tok/s

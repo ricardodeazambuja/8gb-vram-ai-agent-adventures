@@ -1,0 +1,104 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 11.84,
+    "prompt_n": 42,
+    "prompt_ms": 1344.322,
+    "prefill_tps": 31.24251481415911,
+    "gen_n": 256,
+    "decode_tps": 24.29570560540992,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\n\n## The Big Picture\n\nYour bike is basically a machine for turning your leg motion into wheel motion. Gears let you change **how much effort** it takes to do that, depending on whether you're cruising flat ground or grinding up a hill.\n\n---\n\n## The Rear Cassette (The \"Gears\")\n\nOn your rear wheel, there's a cluster of sprockets (toothed circles) called the **cassette**. Think of it like a stack of coins of different sizes:\n\n- **Big sprockets** (low gear) \u2014 easier to pedal, but you go slower. Great for climbing hills.\n- **Small sprockets** (high gear) \u2014 harder to pedal, but you go faster for each turn of the crank. Great for flat roads or downhill.\n\nThis is the same reason a mountain bike lets you spin easily uphill but makes you work harder on flat ground if you're stuck in the \"easy\" gear.\n\n---\n\n## The Chain and Chainrings\n\nThe **chain** connects two things:\n\n1. The **chainrings** \u2014 the sprockets attached to your pedals in the front.\n2. The"
+   },
+   {
+    "wall_s": 12.09,
+    "prompt_n": 43,
+    "prompt_ms": 1146.42,
+    "prefill_tps": 37.508068596151496,
+    "gen_n": 256,
+    "decode_tps": 23.35888703972,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# The Glass Epistle\n\nThe bottle came in on a Tuesday, though he would not have known it was Tuesday except that the mail barge had not come and the foghorn had been sounding since roughly midnight, and the distinction between one day and the next had begun to blur the way a watercolor left out in rain blurs.\n\nElias Marsh had been keeping the Alder Point Light for eleven years\u2014long enough that the salt had eaten into his laugh, leaving it drier and more economical than it once had been. He lived in the two-room cottage attached to the tower's base. The lower room held a cot, a kerosene stove, a table with a chip in its surface, and a radio that played only static and, occasionally, the ghost of a country song. The upper room was the lamp room, where he climbed one hundred and fourteen steps each evening at dusk and descended one hundred and fourteen steps each morning at dawn. He counted them both ways. It was not OCD. It was simply that the number felt like a sentence he needed to finish.\n\nThe storm had passed two days before, dragging its belly clouds out to sea and leaving behind a sky so scrubbed clean it looked embarrassed. Elias had gone down to the shore"
+   },
+   {
+    "wall_s": 11.78,
+    "prompt_n": 38,
+    "prompt_ms": 1109.696,
+    "prefill_tps": 34.24361266509026,
+    "gen_n": 256,
+    "decode_tps": 23.96582529702821,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# The Water Cycle: Step by Step\n\n## The Core Steps\n\n**1. Evaporation**\nHeat from the sun transforms liquid water from oceans, lakes, and rivers into water vapor that rises into the atmosphere. Plants also contribute through **transpiration**, releasing vapor from their leaves.\n\n**2. Condensation**\nAs water vapor rises and cools in the atmosphere, it changes back into tiny liquid droplets, clustering around dust particles to form clouds.\n\n**3. Precipitation**\nWhen clouds become saturated, water falls back to Earth as rain, snow, sleet, or hail.\n\n**4. Collection/Runoff**\nWater flows across the land into rivers, lakes, and oceans, or soaks into the ground to become groundwater.\n\n---\n\n## Examples Across Three Climates\n\n### \ud83c\udf34 Tropical Climate (e.g., Amazon Rainforest)\n- **Evaporation** is intense due to constant heat and dense vegetation releasing massive amounts of transpiration.\n- Clouds form rapidly, often by mid-morning.\n- **Precipitation** arrives as dramatic afternoon downpours nearly every day (200+ cm/year).\n- Runoff is fast through dense forest; much water re-evapor"
+   }
+  ]
+ ],
+ "ctx16k": [
+  {
+   "wall_s": 68.59,
+   "prompt_n": 15974,
+   "prompt_ms": 57233.014,
+   "prefill_tps": 279.10464404338376,
+   "gen_n": 256,
+   "decode_tps": 22.563642079759024,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "# Summary of `llama-sampler.cpp`\n\nThis file implements the **sampling pipeline** for LLM token generation \u2014 the system that decides which token to output given a set of candidate logits from the model. It uses a **chain-of-responsibility** pattern where samplers are composed in sequence.\n\n---\n\n## `ring_buffer<T>` \u2014 Fixed-Capacity Circular Buffer\n\n| Method | Purpose |\n|---|---|\n| `ring_buffer(size_t cap)` | Constructor; allocates internal vector of given capacity |\n| `front()` / `back()` | Return the first/last element; throws if empty |\n| `push_back(const T&)` | Append an element; overwrites oldest if full |\n| `pop_front()` | Remove and return the oldest element |\n| `rat(size_t i)` | Access element by **reverse** index (0 = most recent) |\n| `to_vector()` | Copy all elements into a `std::vector` in insertion order |\n| `clear()` | Reset all indices and size to zero |\n| `empty()` / `size()` / `capacity()` | Query state |\n\n---\n\n## Static Helper Functions\n\n### `llama_token_data_array_partial"
+  }
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 137.79,
+   "prompt_n": 31992,
+   "prompt_ms": 115099.955,
+   "prefill_tps": 277.94971770405994,
+   "gen_n": 512,
+   "decode_tps": 22.672593900921388,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "Here is the implementation based on the data structures and patterns I observed in `llama-batch.cpp` and `llama-kv-cache.cpp`.\n\n### C++ Implementation\n\nThis function iterates through the flat `llama_batch` structure. It uses a `std::map` to aggregate statistics per sequence ID, handling the variable-length `seq_id` arrays correctly.\n\n```cpp\n#include \"llama-batch.h\"\n#include \"llama-impl.h\"\n\n#include <map>\n#include <vector>\n#include <algorithm>\n#include <limits>\n\n// Structure to hold aggregated statistics for a single sequence\nstruct llama_seq_stats {\n    uint32_t n_tokens = 0;\n    llama_pos pos_min = std::numeric_limits<llama_pos>::max();\n    llama_pos pos_max = std::numeric_limits<llama_pos>::min();\n};\n\n// Structure to hold the overall batch statistics\nstruct llama_batch_stats {\n    // Map from sequence_id to its specific stats\n    std::map<llama_seq_id, llama_seq_stats> seq_stats;\n    \n    // Total number of tokens in the batch that have the logits flag set\n    uint32_t n_logits_tokens = 0;\n};\n\n/**\n * Walks a llama_batch and computes statistics per sequence and for logits.\n * \n * @param batch The batch to analyze.\n * @return llama_batch_stats containing per-sequence counts/positions and total logits count.\n */\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch) {\n    llama_batch_stats stats;\n\n    // Iterate over every token in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Check if this token requests logits\n        // The 'logits' array is int8_t, where non-zero means true.\n        if (batch.logits && batch.logits[i] != 0) {\n            stats.n_logits_tokens++;\n        }\n\n        // 2. Process sequence associations\n        // Each token can belong to multiple sequences (n_seq_id).\n        const int32_t n_seq = batch.n_seq_id[i];\n        const llama_seq_id * seq_ids = batch.seq_id[i];\n        const llama_pos pos = batch.pos[i];\n\n        for (int32_t s = 0; s < n_seq; ++s) {"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 37.65,
+   "prompt_n": 3497,
+   "prompt_ms": 14426.65,
+   "prefill_tps": 242.39861644941826,
+   "gen_n": 512,
+   "decode_tps": 22.013257581305602,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "Here is the implementation based on the `llama_memory_recurrent` structure found in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\nThis function iterates through the internal `cells` vector. It identifies cells that are marked as used (`pos >= 0`) but have an empty set of associated sequences. It then manually resets these cells to their initial state and decrements the `used` counter, mimicking the cleanup logic found in `clear()` and `seq_rm()`.\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n\n#include <vector>\n\n/**\n * Scans the recurrent memory cells to identify and free \"orphaned\" cells.\n *\n * An orphaned cell is defined as a cell that is currently allocated (pos >= 0)\n * but has no associated sequences (seq_id is empty). This state can occur if\n * sequences are removed from a cell but the cell itself wasn't fully reclaimed\n * or if initialization left gaps.\n *\n * This function performs the following for each orphaned cell:\n * 1. Resets the position to -1.\n * 2. Clears the source index.\n * 3. Decrements the global 'used' counter.\n *\n * Note: This function assumes single-threaded access or that external locking\n * is handled by the caller, as it modifies internal state directly.\n *\n * @param mem The recurrent memory instance to clean.\n * @return The number of cells freed.\n */\nint llama_memory_recurrent_clean_orphans(llama_memory_recurrent & mem) {\n    int n_freed = 0;\n\n    // Iterate over all allocated cells in the memory module\n    for (size_t i = 0; i < mem.cells.size(); ++i) {\n        auto & cell = mem.cells[i];\n\n        // Check if the cell is occupied but has no sequences attached\n        // 'pos >= 0' indicates the cell is in use.\n        // 'seq_id.empty()' indicates no sequences own this state.\n        if (cell.pos >= 0 && cell.seq_id.empty()) {\n            // Reset the cell to the \"empty\" state, matching the logic in clear()\n            cell.pos  = -1;\n            cell.src  = -1;\n            cell.tail = -1;\n            cell.rs_max  = 0;"
+  }
+ ],
+ "agentic48k_t1": [
+  {
+   "wall_s": 85.99,
+   "prompt_n": 16998,
+   "prompt_ms": 63101.293,
+   "prefill_tps": 269.3764135704795,
+   "gen_n": 512,
+   "decode_tps": 22.34431673834193,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "Here is the implementation of `llama_batch_stats` along with a unit test. \n\n### 1. The `llama_batch_stats` Function\n\nThis function iterates over the provided `llama_batch`, mapping tokens to their respective sequences, tracking logits requests, and computing the min/max positions per sequence.\n\n```cpp\n#include <vector>\n#include <map>\n#include <algorithm>\n#include <limits>\n\n// Structure to hold the statistics for a single sequence\nstruct llama_seq_stats {\n    uint32_t n_tokens = 0;\n    int32_t min_pos = std::numeric_limits<int32_t>::max();\n    int32_t max_pos = std::numeric_limits<int32_t>::min();\n};\n\n// Structure to hold the overall batch statistics\nstruct llama_batch_stats_result {\n    std::map<llama_seq_id, llama_seq_stats> seq_stats;\n    uint32_t n_logits_tokens = 0;\n};\n\nllama_batch_stats_result llama_batch_stats(const llama_batch & batch) {\n    llama_batch_stats_result result;\n\n    // Iterate over all tokens in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Count tokens requesting logits\n        if (batch.logits && batch.logits[i]) {\n            result.n_logits_tokens++;\n        }\n\n        // 2. Group by sequence and track positions\n        // A token can belong to multiple sequences (e.g., in shared prefix scenarios)\n        for (int32_t j = 0; j < batch.n_seq_id[i]; ++j) {\n            llama_seq_id seq_id = batch.seq_id[i][j];\n            \n            // Get or create stats for this sequence\n            auto & stats = result.seq_stats[seq_id];\n            stats.n_tokens++;\n            \n            // Update min and max positions\n            // Note: batch.pos might be section-major for M-RoPE, but the primary \n            // temporal position is at index i (or i + j*n_tokens depending on layout).\n            // For standard 1D positions, it's just batch.pos[i].\n            int32_t pos = batch.pos[i];\n            \n            stats.min_pos = std::min(stats.min_pos, pos);\n            stats.max_pos = std::max(stats.max_pos, pos);\n        }\n    }"
+  }
+ ],
+ "agentic48k_t2": [
+  {
+   "wall_s": 37.3,
+   "prompt_n": 3497,
+   "prompt_ms": 14484.74,
+   "prefill_tps": 241.4264943657946,
+   "gen_n": 512,
+   "decode_tps": 22.419751985771402,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "Here is the implementation of the helper function `llama_memory_recurrent::gc_unused_cells`, along with a full doc comment and a unit test.\n\n### 1. The `gc_unused_cells` Helper Function\n\nThis function iterates through the recurrent memory's cells and clears any that have no associated sequences. This is useful for garbage collecting memory slots that were allocated but never populated, or fully cleared.\n\n```cpp\n// src/llama-memory-recurrent.cpp\n\n/**\n * Garbage collects unused cells in the recurrent memory.\n * \n * Iterates over all cells in the memory. If a cell is marked as used (pos >= 0)\n * but has no sequences associated with it (seq_id is empty), it is considered\n * unused and is cleared. The 'used' counter is decremented accordingly.\n * \n * Note: This function does not clear the actual tensor data (R, S, P states) \n * in the buffers, only the metadata in the 'cells' array.\n */\nvoid llama_memory_recurrent::gc_unused_cells() {\n    uint32_t gc_count = 0;\n\n    for (uint32_t i = 0; i < size; ++i) {\n        auto & cell = cells[i];\n\n        // A cell is considered unused if it has a position (was allocated)\n        // but no sequences are currently mapped to it.\n        if (cell.pos >= 0 && cell.seq_id.empty()) {\n            cell.pos = -1;\n            cell.src = -1;\n            cell.tail = -1;\n            cell.rs_max = 0;\n            cell.rs_pend = 0;\n            cell.rs_rep = 0;\n\n            if (used > 0) {\n                used--;\n            }\n            gc_count++;\n        }\n    }\n\n    if (gc_count > 0) {\n        LLAMA_LOG_DEBUG(\"%s: garbage collected %u unused cells\\n\", __func__, gc_count);\n    }\n}\n```\n\n### 2. Unit Test\n\nThis unit test uses a mock setup to verify that cells without sequences are correctly identified and cleared by the new helper function.\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include <cassert>\n#include <iostream>\n\n// Mocking the internal state for the sake of the unit test\nvoid test_gc_unused_cells() {\n    // "
+  }
+ ]
+}

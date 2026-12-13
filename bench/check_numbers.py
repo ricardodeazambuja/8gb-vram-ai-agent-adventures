@@ -235,6 +235,8 @@ for _l in open(os.path.join(QS, "ledger.jsonl")):
     _d = json.loads(_l)
     if not _d.get("error"):
         _qs.setdefault(_d["tag"], []).append(_d)
+        if _d["tag"] == "base" and _d["run_id"] < "20261212-2219":   # the 3 runs of phase 0
+            _qs.setdefault("base0", []).append(_d)
 
 
 def qs_median(tag, key):  # same aggregation as bench/qwen4-speed/summarize.py
@@ -245,16 +247,23 @@ def qs_median(tag, key):  # same aggregation as bench/qwen4-speed/summarize.py
     return round(statistics.median(vals), 2), round((max(vals) - min(vals)) / statistics.median(vals) * 100, 1)
 
 
-same("qwen4-speed phase 0: base runs", len(_qs["base"]), 3)
-same("qwen4-speed phase 0: prose decode median, spread %", qs_median("base", "prose_decode"), (23.29, 5.9))
+same("qwen4-speed phase 0: base runs (3 + 1 interleaved in phase 2)", len(_qs["base"]), 4)
+same("qwen4-speed phase 0: prose decode median, spread %", qs_median("base0", "prose_decode"), (23.29, 5.9))
 same("qwen4-speed phase 0: 16K decode, prefill",
-     (qs_median("base", "ctx16k_decode")[0], qs_median("base", "ctx16k_prefill")[0]), (20.51, 276.46))
+     (qs_median("base0", "ctx16k_decode")[0], qs_median("base0", "ctx16k_prefill")[0]), (20.51, 276.46))
 same("qwen4-speed phase 0: agentic 32K decode, prefill, tool-result seconds",
-     tuple(qs_median("base", k)[0] for k in ("a32k_t1_decode", "a32k_t1_prefill", "a32k_t2_ttft_s")), (17.71, 263.01, 16.53))
+     tuple(qs_median("base0", k)[0] for k in ("a32k_t1_decode", "a32k_t1_prefill", "a32k_t2_ttft_s")), (17.71, 263.01, 16.53))
 same("qwen4-speed phase 0: agentic 48K decode, prefill, tool-result seconds",
-     tuple(qs_median("base", k)[0] for k in ("a48k_t1_decode", "a48k_t1_prefill", "a48k_t2_ttft_s")), (16.03, 225.63, 17.95))
+     tuple(qs_median("base0", k)[0] for k in ("a48k_t1_decode", "a48k_t1_prefill", "a48k_t2_ttft_s")), (16.03, 225.63, 17.95))
 same("qwen4-speed phase 0: peak VRAM, desktop VRAM (MiB)",
-     (max(d["peak_vram_mib"] for d in _qs["base"]), sorted({d["desktop_vram_mib"] for d in _qs["base"]})), (6178.0, [374.0, 375.0]))
+     (max(d["peak_vram_mib"] for d in _qs["base0"]), sorted({d["desktop_vram_mib"] for d in _qs["base0"]})), (6178.0, [374.0, 375.0]))
+same("qwen4-speed phase 2: upstream vs ours, agentic 32K / 48K code decode",
+     tuple(qs_median(t, k)[0] for t in ("base", "up1213") for k in ("a32k_t1_decode", "a48k_t1_decode")), (17.67, 16.02, 22.84, 22.56))
+same("qwen4-speed phase 2: upstream vs ours, tool-result seconds 32K / 48K",
+     tuple(qs_median(t, k)[0] for t in ("base", "up1213") for k in ("a32k_t2_ttft_s", "a48k_t2_ttft_s")), (16.53, 17.95, 14.35, 14.48))
+same("qwen4-speed phase 2: upstream vs ours, prose / 16K decode, 16K / 48K prefill",
+     tuple(qs_median(t, k)[0] for t in ("base", "up1213") for k in ("prose_decode", "ctx16k_decode", "ctx16k_prefill", "a48k_t1_prefill")),
+     (23.07, 20.33, 276.45, 225.68, 24.15, 22.99, 281.09, 270.89))
 _bpt = json.loads(open(os.path.join(QS, "raw/bytes_per_token-iq4xs-ncmoe38.txt")).read().splitlines()[-1])
 same("qwen4-speed phase 1: routed MiB read per token (NCMOE 38)", _bpt["routed_mib_per_token"], 494.0)
 _bw = max(float(re.search(r"best\s+([\d.]+)", ln).group(1)) for f in os.listdir(os.path.join(QS, "raw"))

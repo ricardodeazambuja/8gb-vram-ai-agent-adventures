@@ -1,6 +1,6 @@
 # 🧭 Qwen4-35B-A3B on this laptop: investigation plan
 
-Started 2026-12-12. **Status: plan only, nothing run yet.**
+Started 2026-12-12. **Status: phases 0–2 done; phase 3 and 4 in progress.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
 
 Projects like [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (RTX 3060 12 GB + 16 GB RAM) and
 [qwen4-vulkan-880m](https://github.com/enruben/qwen4-vulkan-880m) (Radeon 880M iGPU + 64 GB DDR5) tune
@@ -112,6 +112,47 @@ Questions, each with the evidence that answers it:
 **Exit:** a committed breakdown with a ceiling for decode and for prefill. This is what ranks the ideas in
 phase 3.
 
+### Phase 1 result (2026-12-12)
+
+Scripts and raw output: [`membw.c`](../bench/qwen4-speed/membw.c), [`bytes_per_token.py`](../bench/qwen4-speed/bytes_per_token.py),
+[`pcie_bw.py`](../bench/qwen4-speed/pcie_bw.py), [`phase1_sweep.sh`](../bench/qwen4-speed/phase1_sweep.sh) (`llama-bench`
+tg128 sweeps), and [`phase1_model.py`](../bench/qwen4-speed/phase1_model.py), which derives every number below
+from them ([its output](../bench/qwen4-speed/raw/phase1-model.txt)).
+
+**The hypothesis was wrong: decode is not bound by RAM bandwidth.**
+
+| Measured | Value |
+|---|---|
+| RAM read bandwidth (1.1) | 37.5 GB/s best (5 threads), 22.9 GB/s from 1 thread: dual-channel DDR4 (`dmidecode` needs root, not run yet) |
+| Routed expert bytes per token (1.2) | 494 MiB (8 experts × 38 CPU layers; one expert 1.6–2.1 MiB) |
+| Decode ceiling from RAM (1.3) | 72 tok/s; we get 23–24 (`llama-bench`), a third of it |
+| PCIe (1.6) | Gen3 x8: 6.5 GB/s host to GPU, 6.6 back; a small round trip 32 µs |
+
+Where a 42 ms decode step goes (1.4):
+
+- **CPU experts, ~18 ms.** Moving 8 expert layers from the CPU to the GPU (NCMOE 38 → 30) saves 0.47 ms a layer, so
+  the 38 CPU layers cost ~18 ms. While they run they read at ~29 GB/s, 78% of the RAM's best. More threads stop
+  helping at 3 (21.3 tok/s at 3, 23.2 at 6, 23.4 at 12). One thread gets 11.4 tok/s, reading only 5.9 GB/s, so a
+  single thread is limited by compute.
+- **Everything else, ~24 ms**, and the GPU is busy about 22 ms of it (52% utilization during prose decode). The
+  token's graph has 5,510 nodes in 78 splits: each layer goes GPU → CPU experts → GPU. CUDA graphs are captured
+  and reused for every split ([debug log summary](../bench/qwen4-speed/raw/phase1-cuda-graphs-summary.txt)), and turning them
+  off changes nothing (23.6 vs 22.6 ± 2.4 tok/s), so CPU launch overhead isn't it. The PCIe hops cost ~1.2 ms a
+  token (38 × 32 µs). That leaves GPU work: thousands of small kernels per token. **The GPU runs at 885 MHz**
+  (max 2,100) at ~40 W of its 80 W limit, with no throttle reason reported: its clock governor sees a GPU that
+  idles half the time, waiting for the CPU.
+- **No effect:** `--poll` 0/50/100 (23.8 / 23.7 / 23.6 tok/s), `--repack` off/on (23.8 / 23.1).
+- **How the CPU does a 2-token batch:** `MUL_MAT_ID` groups the tokens by expert and works through each
+  expert in 16-row blocks, so an expert two tokens share is read from RAM once, but each token's dot products are
+  computed separately. The gate/up experts are IQ4_XS (no repacked AVX2 kernel); the down experts are Q4_K.
+
+So decode has two halves of similar size. The GPU half is the bigger one, and nothing has worked on it so far.
+
+**Prefill is PCIe-bound (1.6).** For a batch of ≥ 32 tokens, llama.cpp copies every CPU-held expert to the GPU and
+computes there: ~18.8 GB per ubatch, 2.9 s at 6.5 GB/s. At `-ub 1024`, 16K tokens need 15.6 ubatches, 45 s of
+copying, which caps 16K prefill at ~354 tok/s; we measure 276. `-ub 2048` would raise the cap to ~708 tok/s,
+`-ub 4096` to ~1,416, if the compute buffer fits in VRAM (`-ub 2048` didn't fit at 128K context).
+
 ## Phase 2: what is already upstream or already ours
 
 Several ideas from the two repos may already exist in a newer llama.cpp or in our fork. Before planning
@@ -124,6 +165,47 @@ any patch:
 - Check upstream issue #33673 (MTP crash at draft depth ≥ 2): fixed or not.
 
 **Exit:** a table of ideas with "already have", "upstream since X", or "needs a patch".
+
+### Phase 2 result (2026-12-12)
+
+| Idea | Status |
+|---|---|
+| MTP drafting (`--spec-type draft-mtp`), probability cutoff (`--spec-draft-p-min`), DFlash / DFlash2 drafters (`-md`, `draft-dflash`, `draft-dflash2`) | already have (2026-12-04 build) |
+| n-gram table read from disk on demand (`--lazy-mode auto`), extra shards (`--ple` / `--shard`) | already have |
+| Expert cache (`--moe-cache-mib`), thread / poll / affinity flags | already have; no gain here (phase 1) |
+| Qwen4 MTP fixes: hidden input normalized over the full hc × n_embd width (#33778), `eh_proj` as one matmul (#33702) | upstream since 2026-12-05 |
+| CUDA fusions for Qwen4: hyper-connection pre/post weights (#34052), SIGMOID → SCALE → HC_POST (#33707), Gated DeltaNet conv state and prologue (#33868, #34076) | upstream since 2026-12-07/09 |
+| Sparse flash-attention decode for a q8_0 KV cache (#33682); QSA selection through K/V row lists (#33007) | upstream since 2026-12-07/10 |
+| A separate MTP head as an extra shard (Unsloth ships them under `MTP/`) | upstream (`common/download.cpp` treats `mtp-*` files as shards) |
+| d2t trimmed draft vocabulary | upstream for `qwen35` / `qwen35moe` only (#29143); **needs a patch** for `qwen4exp` and a d2t tensor |
+| Verify batch grouped by expert | CPU: **already has** the shared reads (phase 1); the GPU path isn't used for experts during decode |
+| MTP draft depth ≥ 2 | **broken upstream** (#33673, CUDA illegal memory access, still open on 2026-12-12) |
+
+The full list of upstream commits since `df636cd87` that touch these areas is in
+[`raw/upstream-since-df636cd87.txt`](../bench/qwen4-speed/raw/upstream-since-df636cd87.txt).
+
+**Upstream `b344b48b1` against our 2026-12-04 build** (branch `qwen4-laptop`, built with
+[`build.sh`](../bench/qwen4-speed/build.sh); 2 runs against 4, interleaved):
+
+| Metric | Ours | Upstream | Change |
+|---|---:|---:|---:|
+| Prose decode | 23.07 tok/s | 24.15 | +4.7% (noise) |
+| Decode after a 16K prompt | 20.33 | 22.99 | +13.1% |
+| Agentic 32K code decode | 17.67 | 22.84 | +29.3% |
+| Agentic 48K code decode | 16.02 | 22.56 | +40.8% |
+| Agentic 32K / 48K, time for the tool result | 16.53 / 17.95 s | 14.35 / 14.48 s | −13.2% / −19.3% |
+| Prefill 16K / 48K | 276.45 / 225.68 | 281.09 / 270.89 | +1.7% / +20.0% |
+
+Decode no longer slows down as the context grows: on upstream it's 22.4–24.2 tok/s from short prompts to 48K.
+That is the sparse attention decode path. Its VRAM peak is lower too: 5,775–5,896 vs 6,177–6,178 MiB in total, desktop included.
+The greedy text differs from ours in every reply, from a few dozen characters in, as new kernels give slightly
+different numbers; the replies read as equally sensible. A KL-divergence check against our build is the
+quality guardrail for adopting it (phase 4).
+
+A `llama-bench` decode probe ([`probe_build_clock.sh`](../bench/qwen4-speed/probe_build_clock.sh)) gave
+24.62 vs 23.03 tok/s for the same pair, and confirmed the GPU stays at 885 MHz on both builds. Setting the GPU's
+PowerMizer mode to "prefer maximum performance" failed (`nvidia-settings`: Unknown Error, the GPU only renders
+offloaded work here). Reading the firmware's thermal mode (`smbios-thermal-ctl`) needs root: queued.
 
 ## Phase 3: the idea list
 

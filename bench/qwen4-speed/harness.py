@@ -89,6 +89,22 @@ def cpu_mhz():
     return round(statistics.mean(v)), round(min(v))
 
 
+def server_io():
+    """Bytes the llama-server process read from storage so far, and its major page faults."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if open(f"/proc/{pid}/comm").read().strip() != "llama-server":
+                continue
+            io = dict(l.split(": ") for l in open(f"/proc/{pid}/io").read().splitlines())
+            majflt = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[9])
+            return {"srv_read_mib": int(io["read_bytes"]) // 2**20, "srv_majflt": majflt}
+        except (OSError, ValueError, KeyError, IndexError):
+            pass
+    return {}
+
+
 def throttle():
     """Cumulative thermal-throttle time (ms): package (cpu0) and the sum over cores."""
     b = "/sys/devices/system/cpu/cpu{}/thermal_throttle/{}"
@@ -131,7 +147,7 @@ class Sampler(threading.Thread):
                 p = mem_pressure()
                 memavail = int(re.search(r"MemAvailable:\s+(\d+)", open("/proc/meminfo").read()).group(1)) // 1024
                 row = {"t": round(time.time() - t0, 1), "mark": self.mark, "cpu_mhz": mhz, "cpu_mhz_min": mhz_min,
-                       "psi10": p, "memavail_mib": memavail, **hwmon_temps(), **throttle()}
+                       "psi10": p, "memavail_mib": memavail, **hwmon_temps(), **throttle(), **server_io()}
                 if self.gpu:
                     row.update(dict(zip(["vram_mib", "gpu_c", "gpu_sm_mhz", "gpu_mem_mhz", "gpu_w", "gpu_util"], self.gpu)))
                 self.rows.append(row)
@@ -283,7 +299,16 @@ def w_agentic(port, target):
     return {k + "_t1": t1, k + "_t2": t2}
 
 
-WORKLOADS = {"prose": w_prose, "ctx16k": w_ctx16k,
+def w_sustain(port, seconds=600):
+    """Phase 1.7: back-to-back 512-token prose replies for `seconds`, no cool-down: speed against heat."""
+    res, t0, i = [], time.time(), 0
+    while time.time() - t0 < seconds:
+        toks = prompt_tokens([{"role": "user", "content": PROSE[i % len(PROSE)] + f" (Version {i}.)"}], port)
+        r = complete(toks, 512, port); r["t_s"] = round(time.time() - t0, 1); res.append(r); i += 1
+    return {"sustain": res}
+
+
+WORKLOADS = {"prose": w_prose, "ctx16k": w_ctx16k, "sustain": w_sustain,
              "agentic32k": lambda p: w_agentic(p, 32000), "agentic48k": lambda p: w_agentic(p, 48000)}
 
 
