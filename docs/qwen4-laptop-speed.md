@@ -412,6 +412,11 @@ more bytes to read. Loading without mmap (`--load-mode none`, which lets the CPU
 Testing the Q4_K idea needs a file with Q4_K gate/up experts (a Q4_K_M download, or a requantization from a
 higher-precision source; requantizing IQ4_XS would add its own error).
 
+**10. GPU clock: can't tell yet, because it needs root.** Setting PowerMizer from user space fails ("Unknown
+Error"); the firmware thermal mode and locked clocks need root, and the read-only first step
+([`root_readonly.sh`](../bench/qwen4-speed/root_readonly.sh)) timed out twice in peekexec overnight. It stays in
+phase 5 as item 4, probe first.
+
 ## Phase 5: the implementation plan
 
 Written from phases 1–4: the ideas that survived, in order, each with its patch scope (fork branch, files),
