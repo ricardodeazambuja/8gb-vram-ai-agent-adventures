@@ -228,5 +228,38 @@ same("qwen4: template renders that differ",
 q4v = [ln for ln in open(os.path.join(BENCH, "vision/results/summary.md")) if ln.startswith("| qwen4-llm |")][0].split("|")
 same("qwen4: vision OCR, boxes as asked, overall", (q4v[2].strip(), q4v[3].strip(), q4v[7].strip()), ("100%", "78%", "**97%**"))
 
+# Qwen4 laptop speed investigation (docs/qwen4-laptop-speed.md): ledger medians and raw measurements
+QS = os.path.join(BENCH, "qwen4-speed")
+_qs = {}
+for _l in open(os.path.join(QS, "ledger.jsonl")):
+    _d = json.loads(_l)
+    if not _d.get("error"):
+        _qs.setdefault(_d["tag"], []).append(_d)
+
+
+def qs_median(tag, key):  # same aggregation as bench/qwen4-speed/summarize.py
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("qs_summarize", os.path.join(QS, "summarize.py"))
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    vals = [v for d in _qs[tag] for v in m.metrics(d)[key]]
+    return round(statistics.median(vals), 2), round((max(vals) - min(vals)) / statistics.median(vals) * 100, 1)
+
+
+same("qwen4-speed phase 0: base runs", len(_qs["base"]), 3)
+same("qwen4-speed phase 0: prose decode median, spread %", qs_median("base", "prose_decode"), (23.29, 5.9))
+same("qwen4-speed phase 0: 16K decode, prefill",
+     (qs_median("base", "ctx16k_decode")[0], qs_median("base", "ctx16k_prefill")[0]), (20.51, 276.46))
+same("qwen4-speed phase 0: agentic 32K decode, prefill, tool-result seconds",
+     tuple(qs_median("base", k)[0] for k in ("a32k_t1_decode", "a32k_t1_prefill", "a32k_t2_ttft_s")), (17.71, 263.01, 16.53))
+same("qwen4-speed phase 0: agentic 48K decode, prefill, tool-result seconds",
+     tuple(qs_median("base", k)[0] for k in ("a48k_t1_decode", "a48k_t1_prefill", "a48k_t2_ttft_s")), (16.03, 225.63, 17.95))
+same("qwen4-speed phase 0: peak VRAM, desktop VRAM (MiB)",
+     (max(d["peak_vram_mib"] for d in _qs["base"]), sorted({d["desktop_vram_mib"] for d in _qs["base"]})), (6178.0, [374.0, 375.0]))
+_bpt = json.loads(open(os.path.join(QS, "raw/bytes_per_token-iq4xs-ncmoe38.txt")).read().splitlines()[-1])
+same("qwen4-speed phase 1: routed MiB read per token (NCMOE 38)", _bpt["routed_mib_per_token"], 494.0)
+_bw = max(float(re.search(r"best\s+([\d.]+)", ln).group(1)) for f in os.listdir(os.path.join(QS, "raw"))
+          if f.startswith("membw-") for ln in open(os.path.join(QS, "raw", f)) if ln.startswith("threads"))
+same("qwen4-speed phase 1: best RAM read GB/s", _bw, 37.5)
+
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

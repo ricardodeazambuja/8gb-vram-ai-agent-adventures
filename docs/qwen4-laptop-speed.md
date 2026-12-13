@@ -59,6 +59,42 @@ Without a harness, the gains reported below can't be compared with ours.
 - **Exit:** the harness reproduces 25.3 ± noise tok/s decode and 273 ± noise prefill, and we know the
   run-to-run noise. A change smaller than the noise counts as no change.
 
+### Phase 0 result (2026-12-12): done
+
+The harness is [`bench/qwen4-speed/harness.py`](../bench/qwen4-speed/harness.py). One run starts the server
+in its own systemd scope, samples temperatures, clocks, throttle counters, VRAM and memory pressure every second,
+runs the workloads and appends a line to [`ledger.jsonl`](../bench/qwen4-speed/ledger.jsonl). Every request is
+greedy with thinking off, sent as token ids, so the prompt is identical across configs. The long contexts are
+llama.cpp source files read at a fixed commit (`7fd00690b`). The agentic session reads 8 files as `read_file` tool
+results up to 32K or 48K tokens, asks for 512 tokens of C++, then adds a 3,497-token tool result and asks again.
+
+Baseline: launcher defaults (NCMOE 38, `-ub 1024`, q8_0 KV, 128K context), 3 runs, server restarted each time:
+
+| Metric | Median | Spread (max − min) |
+|---|---:|---:|
+| Prose decode | 23.29 tok/s | 5.9% |
+| Decode after a 16K prompt | 20.51 tok/s | 3.8% |
+| Prefill, 16K prompt | 276.46 tok/s | 1.6% |
+| Agentic 32K, code decode (turn 1) | 17.71 tok/s | 3.4% |
+| Agentic 32K, prefill of the first prompt | 263.01 tok/s | 1.3% |
+| Agentic 32K, time to process the 3,497-token tool result | 16.53 s | 0.8% |
+| Agentic 48K, code decode (turn 1) | 16.03 tok/s | 3.1% |
+| Agentic 48K, prefill of the first prompt | 225.63 tok/s | 1.5% |
+| Agentic 48K, time to process the tool result | 17.95 s | 0.0% |
+
+- **Reproduces the old numbers:** 276 vs 273 tok/s prefill. Decode is lower than the old 25.3 because that one
+  was sampled with thinking on; this one is greedy with thinking off.
+- **Greedy output is identical in all 3 runs** (every reply, [`greedy_check.py`](../bench/qwen4-speed/greedy_check.py)).
+  A config whose text differs from these has changed the computation.
+- **Noise rule:** a decode change under 6% or a prefill / time-to-first-token change under 3% is no change. An
+  effect under 10% needs an ABBA pair before it counts.
+- **Heat:** the CPU package reaches 100 °C, its throttle point, within about 30 s of every workload, and is
+  throttled 57% of the time during prose decode and 16–36% during the agentic sessions ([`thermals.py`](../bench/qwen4-speed/thermals.py)).
+  There is no RAM temperature sensor. Cool-down rule: each workload starts with the package at ≤ 60 °C. The firmware
+  power limits are 200 W / 90 W (PL1 / PL2), so the limit is heat, not power.
+- **VRAM:** peak 6,178 MiB in total, of which 374–375 MiB was the desktop's (measured at night), so the server
+  uses ~5.8 GB. With the ~1.7 GB the desktop takes by day, that's ~7.5 of 8 GB: it fits.
+
 ## Phase 1: where the time goes
 
 Questions, each with the evidence that answers it:

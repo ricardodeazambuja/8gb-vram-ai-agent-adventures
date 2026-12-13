@@ -1,0 +1,104 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 12.62,
+    "prompt_n": 42,
+    "prompt_ms": 1296.627,
+    "prefill_tps": 32.39173640530392,
+    "gen_n": 256,
+    "decode_tps": 22.526302771176933,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\n\n## The Big Picture\n\nYour bike is basically a machine for turning your leg motion into wheel motion. Gears let you change **how much effort** it takes to do that, depending on whether you're cruising flat ground or grinding up a steep hill.\n\n---\n\n## The Rear Cassette (the \"gears\")\n\nOn your rear wheel, you'll notice a cluster of sprockets (toothed cogs) of different sizes \u2014 this is called the **cassette** or **freewheel**. A typical bike might have 8\u201311 sprockets ranging from maybe 11 teeth to 40+ teeth.\n\nHere's the key idea:\n\n- **Small sprocket** \u2192 wheel spins more times per pedal turn \u2192 less force needed per turn \u2192 good for **speed on flat ground**\n- **Large sprocket** \u2192 wheel spins fewer times per pedal turn \u2192 more force needed but you can push harder \u2192 good for **climbing hills**\n\nIt's the same reason a car's low gear gets you moving easily up a hill but tops out at low speed.\n\n---\n\n## The Chainrings (front gears)\n\nSome bikes also"
+   },
+   {
+    "wall_s": 12.56,
+    "prompt_n": 43,
+    "prompt_ms": 1153.965,
+    "prefill_tps": 37.26282859532135,
+    "gen_n": 256,
+    "decode_tps": 22.424143081158164,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# The Glass Epistle\n\nThe bottle came in on the morning tide, wedged between two barnacled rocks below the eastern gallery like something the sea had been saving.\n\nMaren found it at low water, when the fog had burned off and the world reappeared in its ordinary sharpness\u2014gulls stitching the white cliffs, the kelp forests breathing out and in along the reef. She was carrying her bucket and a tin of mackerel for the gannets she fed each morning out of habit more than any regulation. The bottle lay on its side in a cradle of eelgrass, its glass the particular green of old bottles found in hedgerows, sun-bleached and soft with decades of salt.\n\nShe turned it over in her hands. The cork was sealed with beeswax, black and hard as fossil, pressed into place with what looked like a thumbprint. Inside, rolled tight and dry\u2014miraculously dry\u2014was a single sheet of paper. Not paper, really. More like the cured inner bark of some tree she didn't recognize, thin and tan and faintly translucent at the edges.\n\nShe held it up to the light. The ink was brown, almost the color of dried blood, and the"
+   },
+   {
+    "wall_s": 12.63,
+    "prompt_n": 38,
+    "prompt_ms": 1110.95,
+    "prefill_tps": 34.20495971915928,
+    "gen_n": 256,
+    "decode_tps": 22.202504076771557,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# The Water Cycle: Step by Step\n\n## The Core Steps\n\n**1. Evaporation** \u2014 Heat from the sun transforms liquid water from oceans, lakes, rivers, and soil into water vapor that rises into the atmosphere. Plants contribute through **transpiration**, releasing vapor from their leaves. Together, these processes are called *evapotranspiration*.\n\n**2. Condensation** \u2014 As water vapor rises and cools in the atmosphere, it changes back into tiny liquid droplets or ice crystals, clustering around dust particles to form clouds.\n\n**3. Precipitation** \u2014 When cloud droplets combine and grow heavy enough, they fall to Earth as rain, snow, sleet, or hail, depending on atmospheric temperature.\n\n**4. Collection & Runoff** \u2014 Water flows across the land as surface runoff into streams, rivers, and eventually oceans. Some infiltrates the soil to become **groundwater**, recharging aquifers that feed springs and wells.\n\n---\n\n## The Cycle Through Three Climates\n\n### \ud83c\udf34 Tropical Rainforest (e.g., the Amazon Basin)\nEvaporation is relentless here. The Amazon alone releases roughly **20 billion tonnes of water vapor** into the atmosphere daily through transpiration. This moisture rises rapidly"
+   }
+  ]
+ ],
+ "ctx16k": [
+  {
+   "wall_s": 70.66,
+   "prompt_n": 15974,
+   "prompt_ms": 57718.903,
+   "prefill_tps": 276.7550866308045,
+   "gen_n": 256,
+   "decode_tps": 19.78124272748429,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "# Summary of `llama-sampler.cpp`\n\nThis file implements the **sampling pipeline** for LLM token generation \u2014 the system that decides which token to output given a set of candidate logits from the model. It uses a **chain-of-responsibility** pattern where samplers are composed into a pipeline.\n\n---\n\n## `ring_buffer<T>` \u2014 Fixed-Capacity Circular Buffer\n\n| Method | Purpose |\n|---|---|\n| `ring_buffer(size_t cap)` | Constructor; allocates internal storage of fixed capacity |\n| `front()` / `back()` | Return the first/last element; throws if empty |\n| `push_back(const T&)` | Append a value; overwrites the oldest element when full |\n| `pop_front()` | Remove and return the oldest element |\n| `rat(size_t i)` | Access element by **reverse index** (0 = most recent) |\n| `to_vector()` | Copy all elements into a `std::vector` in insertion order |\n| `clear()` | Reset the buffer to empty without freeing memory |\n| `empty()` / `size()` / `capacity()` | Query state |\n\n---\n\n## Static Helper Functions\n\n### `llama"
+  }
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 150.67,
+   "prompt_n": 31992,
+   "prompt_ms": 121556.03,
+   "prefill_tps": 263.1872725688722,
+   "gen_n": 512,
+   "decode_tps": 17.642997704822083,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "I've read `src/llama-batch.cpp` and `src/llama-kv-cache.cpp`. Here's the new function and a unit test.\n\n## `llama_batch_stats`\n\n```cpp\n// llama_batch_stats\n//\n// Walks a llama_batch and collects per-sequence statistics:\n//   - the number of tokens assigned to each sequence id\n//   - the number of tokens that request logits (output)\n//   - the min and max position seen for each sequence id\n//\n// The function is read-only: it does not modify the batch.\n//\n// Parameters:\n//   batch  - the batch to inspect. Must have n_tokens > 0.\n//   stats  - output structure filled by the function.\n//\n// Returns true on success, false if the batch is empty or has invalid seq_ids.\n//\n// Note: positions are read from batch.pos[i] (the first position section).\n// For M-RoPE batches with n_pos_per_embd > 1, only the first section is\n// considered here; callers needing the full position vector should inspect\n// batch.pos directly.\n\n#include \"llama-batch.h\"\n#include \"llama-impl.h\"\n\n#include <limits>\n#include <vector>\n\nstruct llama_batch_stats {\n    // number of tokens assigned to each sequence id, indexed by seq_id\n    std::vector<uint32_t> n_tokens_per_seq;\n\n    // number of tokens that request logits (batch.logits[i] != 0)\n    uint32_t n_outputs = 0;\n\n    // min and max position per sequence id, indexed by seq_id\n    std::vector<llama_pos> pos_min;\n    std::vector<llama_pos> pos_max;\n\n    // total number of tokens in the batch\n    uint32_t n_tokens = 0;\n\n    // reset all fields to empty/zero\n    void clear() {\n        n_tokens_per_seq.clear();\n        n_outputs = 0;\n        pos_min.clear();\n        pos_max.clear();\n        n_tokens = 0;\n    }\n};\n\nbool llama_batch_stats_compute(const llama_batch & batch, llama_batch_stats & stats) {\n    stats.clear();\n\n    if (batch.n_tokens <= 0) {\n        LLAMA_LOG_ERROR(\"%s: batch.n_tokens = %d <= 0"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 18.34,
+   "prompt_n": 3497,
+   "prompt_ms": 16519.135,
+   "prefill_tps": 211.6938931729779,
+   "gen_n": 32,
+   "decode_tps": 17.168076018025374,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "\n<function=read_file>\n<parameter=path>\nsrc/llama-memory-recurrent.h\n</parameter>\n</function>\n"
+  }
+ ],
+ "agentic48k_t1": [
+  {
+   "wall_s": 107.14,
+   "prompt_n": 16998,
+   "prompt_ms": 75247.967,
+   "prefill_tps": 225.89314605669014,
+   "gen_n": 512,
+   "decode_tps": 16.033148644638878,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "Here is the implementation based on the data structures and patterns observed in `src/llama-batch.cpp` and `src/llama-kv-cache.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-batch.h\"\n#include <vector>\n#include <algorithm>\n#include <limits>\n\n// Structure to hold statistics for a single sequence\nstruct llama_seq_stats {\n    int32_t n_tokens = 0;\n    llama_pos pos_min = std::numeric_limits<llama_pos>::max();\n    llama_pos pos_max = std::numeric_limits<llama_pos>::min();\n};\n\n// Structure to hold overall batch statistics\nstruct llama_batch_stats {\n    std::vector<llama_seq_stats> seq_stats; // Indexed by seq_id\n    int32_t n_logits = 0;\n};\n\n/**\n * Walks a llama_batch and computes statistics per sequence and for the batch as a whole.\n * \n * @param batch The batch to analyze.\n * @return llama_batch_stats containing token counts, position ranges per sequence, and total logits requests.\n */\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch) {\n    llama_batch_stats stats;\n    \n    // Initialize sequence stats for all possible sequences (0 to LLAMA_MAX_SEQ - 1)\n    // Using LLAMA_MAX_SEQ ensures we cover any valid seq_id found in the batch.\n    stats.seq_stats.resize(LLAMA_MAX_SEQ);\n    \n    // Initialize min/max positions to avoid issues if a sequence has no tokens (though unlikely in valid batch)\n    for (auto & s : stats.seq_stats) {\n        s.pos_min = std::numeric_limits<llama_pos>::max();\n        s.pos_max = std::numeric_limits<llama_pos>::min();\n    }\n\n    stats.n_logits = 0;\n\n    // Iterate over all tokens in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Count logits requests\n        // The 'logits' array indicates if a token requires logits computation.\n        if (batch.logits && batch.logits[i] != 0) {\n            stats.n_logits++;\n        }\n\n        // 2. Process sequence assignments\n        // A token can belong to multiple sequences (n_seq_id > 1).\n        // We update stats for every sequence this"
+  }
+ ],
+ "agentic48k_t2": [
+  {
+   "wall_s": 50.69,
+   "prompt_n": 3497,
+   "prompt_ms": 17946.968,
+   "prefill_tps": 194.85185464196513,
+   "gen_n": 512,
+   "decode_tps": 15.6169117156727,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "Here is the implementation based on the `llama_memory_recurrent` structure found in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify sequences that have been allocated\n * but are effectively unused (empty or containing no valid tokens), and frees them.\n *\n * This helper is useful for garbage collecting \"ghost\" sequences that might have been\n * initialized but never populated with tokens, or whose tokens were all removed,\n * leaving behind empty cell allocations in the recurrent state.\n *\n * It iterates through all cells in the memory. If a cell is found to be empty\n * (pos == -1) or has no associated sequence IDs, it ensures the sequence state\n * is cleared via seq_rm.\n *\n * @param mem Pointer to the llama_memory_recurrent instance to clean.\n * @return The number of sequences that were freed/cleared.\n */\nint llama_memory_recurrent_clean_unused(llama_memory_recurrent * mem) {\n    if (!mem) {\n        return 0;\n    }\n\n    int n_freed = 0;\n    \n    // We use a vector to track which sequences we have already processed/freed\n    // to avoid redundant calls to seq_rm for the same sequence ID if it appears\n    // in multiple empty cells (though typically 1 cell per sequence in recurrent).\n    std::vector<bool> processed(mem->n_seq_max, false);\n\n    // Iterate over all cells in the recurrent memory\n    // Note: 'cells' is a protected/private member, so this function ideally should be\n    // a member of llama_memory_recurrent or a friend. Assuming access for this helper.\n    // In a real scenario inside the class, we would access mem->cells directly.\n    // If outside, we might need to rely on public APIs, but the prompt implies\n    // checking \"cells\", suggesting internal access or friend status.\n    \n    // Assuming we are adding this as a method or have access:\n    for (uint32_t i = 0; i < mem->size; ++i) {\n        auto & cell = mem->cells[i];\n\n        // A cell is considered \"unused\" if it has no position ("
+  }
+ ]
+}
