@@ -270,5 +270,36 @@ _bw = max(float(re.search(r"best\s+([\d.]+)", ln).group(1)) for f in os.listdir(
           if f.startswith("membw-") for ln in open(os.path.join(QS, "raw", f)) if ln.startswith("threads"))
 same("qwen4-speed phase 1: best RAM read GB/s", _bw, 37.5)
 
+
+def qs_kl(name):  # perplexity ratio, mean KLD, 99% KLD, same top token % from raw/kl-NAME.txt
+    t = open(os.path.join(QS, f"raw/kl-{name}.txt")).read()
+    g = lambda p: round(float(re.search(p, t).group(1)), 4)
+    return (g(r"Mean PPL\(Q\)/PPL\(base\)\s*:\s*([\d.]+)"), g(r"Mean\s+KLD:\s*([\d.]+)"),
+            round(g(r"99\.0%\s+KLD:\s*([\d.]+)"), 3), round(g(r"Same top p:\s*([\d.]+)"), 1))
+
+
+for _n, _v in {"base-ub512": (0.9987, 0.0399, 0.539, 94.6), "up1213": (0.9987, 0.041, 0.583, 94.4),
+               "u-k6": (1.1189, 0.2628, 3.095, 85.7), "u-k4": (1.4364, 0.7253, 6.688, 75.5)}.items():
+    same(f"qwen4-speed phase 4: KL {_n} (PPL ratio, mean KLD, 99% KLD, same top %)", qs_kl(_n), _v)
+_q4 = lambda tag, keys: tuple(qs_median(tag, k)[0] for k in keys)
+same("qwen4-speed phase 4: prefill batch, 16K / 32K prefill, tool s, 16K / 32K decode",
+     {t: _q4(t, ("ctx16k_prefill", "a32k_t1_prefill", "a32k_t2_ttft_s", "ctx16k_decode", "a32k_t1_decode"))
+      for t in ("up1213", "u-ub2048", "u-ub2048-nc40", "u-ub4096-nc40", "u-ub4096-nc40-c64k")},
+     {"up1213": (281.09, 280.09, 14.35, 22.99, 22.84), "u-ub2048": (423.35, 420.37, 9.48, 23.34, 22.61),
+      "u-ub2048-nc40": (425.84, 421.39, 9.52, 23.04, 22.12), "u-ub4096-nc40": (580.55, 573.7, 6.96, 19.78, 20.94),
+      "u-ub4096-nc40-c64k": (582.51, 574.75, 6.97, 22.67, 22.05)})
+same("qwen4-speed phase 4: MTP, prose / 32K code / turn 2 decode",
+     {t: _q4(t, ("prose_decode", "a32k_t1_decode", "a32k_t2_decode")) for t in ("u-mtp1", "u-mtp1-p05", "u-mtp2", "u-mtp2-p05")},
+     {"u-mtp1": (25.82, 27.09, 26.29), "u-mtp1-p05": (25.68, 27.22, 25.51), "u-mtp2": (22.2, 25.63, 24.53),
+      "u-mtp2-p05": (23.46, 26.58, 24.33)})
+same("qwen4-speed phase 4: candidate profile (prose, 16K, 32K, 48K decode, 32K prefill, tool s 32K / 48K)",
+     _q4("u-mtp1-ub2048-nc40", ("prose_decode", "ctx16k_decode", "a32k_t1_decode", "a48k_t1_decode", "a32k_t1_prefill",
+                                "a32k_t2_ttft_s", "a48k_t2_ttft_s")), (25.55, 26.6, 26.61, 26.76, 401.9, 9.92, 10.15))
+same("qwen4-speed phase 4: k=4 prose / 32K code decode, tool s", _q4("u-k4", ("prose_decode", "a32k_t1_decode", "a32k_t2_ttft_s")),
+     (31.17, 28.96, 13.05))
+same("qwen4-speed phase 4: 10-minute decode median, 6 / 4 threads",
+     tuple(round(statistics.median(r["decode_tps"] for r in _qs[t][0]["metrics"]["sustain"][0]), 1) for t in ("u-sustain-t6", "u-sustain-t4")),
+     (23.3, 23.0))
+
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

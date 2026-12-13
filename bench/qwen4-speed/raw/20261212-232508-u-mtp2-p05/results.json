@@ -1,0 +1,65 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 11.68,
+    "prompt_n": 42,
+    "prompt_ms": 1409.875,
+    "prefill_tps": 29.78987498891746,
+    "gen_n": 256,
+    "decode_tps": 24.82466001897967,
+    "draft_n": 175,
+    "draft_accepted": 128,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\u2699\ufe0f\n\n## The Big Idea First\n\nImagine you're riding your bike and hit a steep hill. Your legs feel like jelly. Now imagine you could somehow make your legs work *easier* but still move forward at a decent speed. That's exactly what gears do \u2014 they let you trade off between **force** and **speed** so you're never stuck pedaling into a wall (or spinning uselessly on flat ground).\n\n---\n\n## The Two Key Parts: Chainrings and Cogs\n\nYour bike has **two gear systems** working together:\n\n### 1. The Chainrings (Front)\nThese are the toothed circular discs attached to the pedals' crank arm. Most modern bikes have **2\u20133 chainrings** of different sizes:\n- A **big chainring** (sometimes called the \"outer ring\") has more teeth.\n- A **small chainring** (\"inner ring\") has fewer teeth.\n\n### 2. The Cassette or Freewheel (Rear)\nThis is the cluster of sprockets (cogs) on the rear wheel hub. A typical bike might have **7, 8, "
+   },
+   {
+    "wall_s": 13.13,
+    "prompt_n": 43,
+    "prompt_ms": 1206.2,
+    "prefill_tps": 35.64914607859393,
+    "gen_n": 256,
+    "decode_tps": 21.449772455766784,
+    "draft_n": 152,
+    "draft_accepted": 91,
+    "text": "# The Glass Epistle\n\nThe bottle came in on a Tuesday, though he would not have known it was Tuesday except for the log. Every entry began with the day. Every entry ended with the wind.\n\nMervyn Sault had kept the Ardnahoe Light for eleven years, and the rhythm of it had calcified into something almost geological. Wake. Trim the wick. Check the oil. Walk the spiral stairs\u2014seventy-three, he counted them without thinking, the way a man counts his own fingers. Read the barometer. Write the log. The sea did what the sea did. The light turned. Ships passed or didn't.\n\nThe rock of Ardnahoe jutted from the Minch like a broken tooth, white andjagged against the grey. The lighthouse itself was a stubby tower of whitewashed granite, squat because the Atlantic winds here could peel a man from a cliff face like a label from a jar. Mervyn's cottage leaned against the tower's base as if sharing warmth, its roof weighted with stones that had been placed there by keepers before him. Three of them now. Dunmore, who'd gone mad in a single week and walked into the sea on a morning so"
+   },
+   {
+    "wall_s": 12.07,
+    "prompt_n": 38,
+    "prompt_ms": 1163.578,
+    "prefill_tps": 32.65788799719486,
+    "gen_n": 256,
+    "decode_tps": 23.463974609587066,
+    "draft_n": 180,
+    "draft_accepted": 120,
+    "text": "# The Water Cycle: Step by Step\n\nThe water cycle (hydrological cycle) describes the continuous movement of water on, above, and below Earth's surface. It's powered by solar energy and gravity, and it has no beginning or end \u2014 water is constantly recycled through the same system for billions of years.\n\n## Step 1: Evaporation\n\nSolar radiation heats water surfaces \u2014 oceans, lakes, rivers \u2014 converting liquid water into water vapor that rises into the atmosphere. Plants contribute through **transpiration**, releasing vapor from their leaves. Together, this is called **evapotranspiration**.\n\n**Tropical rainforest example:** The Amazon Basin is one of Earth's most intense evaporation engines. Roughly 25 billion tons of water enter the atmosphere from the rainforest each day through evaporation and transpiration from the canopy and underlying waterways. The sheer density of vegetation and standing water means the air is perpetually humid.\n\n**Desert example:** In the Sahara, evaporation is fierce at the surface \u2014 any shallow groundwater or temporary lakes vanish rapidly under 50\u00b0C+ ground temperatures. However, total atmospheric moisture remains low because there's very little surface water to evaporate in the first place. The desert demonstrates that evaporation requires a water"
+   }
+  ]
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 136.07,
+   "prompt_n": 31992,
+   "prompt_ms": 116784.689,
+   "prefill_tps": 273.94001965446,
+   "gen_n": 512,
+   "decode_tps": 26.580333466148304,
+   "draft_n": 343,
+   "draft_accepted": 297,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-batch.cpp` and `src/llama-kv-cache.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-batch.h\"\n#include <vector>\n#include <algorithm>\n#include <limits>\n\nstruct llama_batch_stats {\n    std::vector<uint32_t> n_tokens_per_seq; // Count of tokens per sequence ID\n    uint32_t n_logits;                     // Total tokens requesting logits\n    std::vector<llama_pos> min_pos;        // Minimum position per sequence ID\n    std::vector<llama_pos> max_pos;        // Maximum position per sequence ID\n};\n\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch) {\n    // Initialize stats structure. \n    // We use LLAMA_MAX_SEQ to cover all possible sequence IDs defined in the system.\n    llama_batch_stats stats;\n    stats.n_tokens_per_seq.assign(LLAMA_MAX_SEQ, 0);\n    stats.min_pos.assign(LLAMA_MAX_SEQ, std::numeric_limits<llama_pos>::max());\n    stats.max_pos.assign(LLAMA_MAX_SEQ, std::numeric_limits<llama_pos>::min());\n    stats.n_logits = 0;\n\n    // Walk through every token in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Count tokens requesting logits\n        if (batch.logits && batch.logits[i] != 0) {\n            stats.n_logits++;\n        }\n\n        // 2. Update per-sequence statistics\n        // A token can belong to multiple sequences (n_seq_id)\n        for (int32_t s = 0; s < batch.n_seq_id[i]; ++s) {\n            llama_seq_id seq_id = batch.seq_id[i][s];\n\n            // Safety check for sequence ID bounds\n            if (seq_id >= 0 && seq_id < LLAMA_MAX_SEQ) {\n                stats.n_tokens_per_seq[seq_id]++;\n\n                // Update min/max positions for this sequence\n                // Note: batch.pos is typically 1D for standard batches. \n                // For M-RoPE (n_pos_per_embd > 1), we use the first position component.\n                llama_pos p = batch.pos[i]; \n                \n                stats.min_pos[seq_id] ="
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 35.8,
+   "prompt_n": 3497,
+   "prompt_ms": 14783.4,
+   "prefill_tps": 236.54910237157893,
+   "gen_n": 512,
+   "decode_tps": 24.332998464925886,
+   "draft_n": 342,
+   "draft_accepted": 275,
+   "text": "Here is the implementation based on the `llama_memory_recurrent` structure and the patterns observed in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify and free sequences that were never used.\n * \n * In llama_memory_recurrent, cells are allocated to store the state (R, S, etc.) of sequences.\n * A cell is considered \"unused\" if its position is -1 (indicating it's empty) and it has no \n * associated sequence IDs. This function iterates through the internal cell array and \n * explicitly clears any such cells to ensure they are available for future allocations.\n * \n * Note: This function is particularly useful after a batch processing cycle where some \n * allocated slots might not have been filled if the batch was smaller than expected or \n * if certain sequences were filtered out.\n * \n * @param mem Pointer to the llama_memory_recurrent instance.\n * @return uint32_t The number of cells that were identified as unused and cleared.\n */\nuint32_t llama_memory_recurrent_clean_unused(llama_memory_recurrent * mem) {\n    if (!mem) {\n        return 0;\n    }\n\n    uint32_t n_cleared = 0;\n\n    // We iterate over the internal 'cells' vector. \n    // In llama-memory-recurrent.h, 'cells' is a std::vector<llama_recurrent_cell>.\n    for (size_t i = 0; i < mem->cells.size(); ++i) {\n        auto & cell = mem->cells[i];\n\n        // A cell is unused if:\n        // 1. Its position is -1 (standard for empty cells in llama.cpp memory modules)\n        // 2. It has no sequence IDs assigned (seq_id set is empty)\n        if (cell.pos == -1 && cell.seq_id.empty()) {\n            // While an empty cell is already \"free\", we call clear() to ensure \n            // any residual metadata or state flags are reset to their initial state.\n            cell.clear();\n            n_cleared++;\n        }\n    }\n\n    if (n_cleared > 0) {\n        LLAMA_LOG_DEBUG(\"%s: cleaned"
+  }
+ ]
+}

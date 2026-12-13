@@ -297,6 +297,8 @@ that sensitive to the order of the sums. That's the noise floor.
 |---|---:|---:|---:|---:|
 | Our build, `-ub 512` (noise floor) | 0.9987 ± 0.0045 | 0.0399 | 0.539 | 94.6% |
 | Upstream `b344b48b1` | 0.9987 ± 0.0046 | 0.0410 | 0.583 | 94.4% |
+| Upstream, 6 experts a token (k=6) | 1.119 ± 0.013 | 0.263 | 3.09 | 85.7% |
+| Upstream, 4 experts a token (k=4) | 1.436 ± 0.027 | 0.725 | 6.69 | 75.5% |
 
 **1. Upstream build: works here.** Measured gains in phase 2, quality at the noise floor ([`raw/kl-up1213.txt`](../bench/qwen4-speed/raw/kl-up1213.txt),
 [`raw/kl-base-ub512.txt`](../bench/qwen4-speed/raw/kl-base-ub512.txt)).
@@ -309,12 +311,12 @@ that sensitive to the order of the sums. That's the noise floor.
 | upstream default (`-ub 1024`, NCMOE 38) | 128K | 281 tok/s | 280 | 14.35 s | 23.0 / 22.8 | 7.1–7.2 GB |
 | `-ub 2048`, NCMOE 38 | 128K | 423 | 420 | 9.48 s | 23.3 / 22.6 | 7.3 GB |
 | `-ub 2048`, NCMOE 40 | 128K | 426 | 421 | 9.52 s | 23.0 / 22.1 | 6.5 GB |
-| `-ub 4096`, NCMOE 40 | 128K | 584 | 575 | 6.97 s | 19.5 / 20.7 (one run, to recheck) | 7.1 GB |
+| `-ub 4096`, NCMOE 40 | 128K | 581 | 574 | 6.96 s | 19.8 / 20.9 (2 runs) | 7.1 GB |
 | `-ub 4096`, NCMOE 40 | 64K | 583 | 575 | 6.97 s | 22.7 / 22.1 | 6.0 GB |
 
 `-ub 2048` at 128K fits on the upstream build (it didn't on ours: upstream uses ~400 MiB less VRAM) and makes
 prefill 1.5× faster with no cost to decode. `-ub 4096` doubles prefill and halves the time to read a tool result.
-At 128K that needs NCMOE 40 and its one decode measurement was low; at 64K it fits with VRAM to spare,
+At 128K that needs NCMOE 40, and decode drops 8–14% (two runs agree; not explained, perhaps VRAM within ~1 GB of full); at 64K it fits with VRAM to spare,
 enough to put 2–3 expert layers back on the GPU. The phase 1 model predicted 452 and 665 tok/s for
 `-ub 2048` and `4096` at 16K; measured 423 and 584.
 
@@ -336,6 +338,34 @@ Two costs: ~700 MiB more VRAM (the MTP context's compute buffer), which puts the
 too close to 8; and greedy text changes, as with any change of batch shape here (`-ub 2048` alone changes
 it too), so token identity can't be the check: both builds are deterministic run to run, and the KL check
 above is the guardrail.
+
+Depth 2 with `--spec-draft-p-min 0.5` (23.46 prose, 26.58 code) is no better than depth 1, so depth 1 it is.
+Together with `-ub 2048` and NCMOE 40 at 128K (tag `u-mtp1-ub2048-nc40`, all four workloads, ~7.4 GB by day):
+
+| Metric | Our build (base) | Upstream | Upstream + MTP 1 + `-ub 2048` + NCMOE 40 |
+|---|---:|---:|---:|
+| Prose decode | 23.07 tok/s | 24.15 | 25.55 (+11% vs base) |
+| Decode after 16K | 20.33 | 22.99 | 26.60 (+31%) |
+| Agentic 32K code decode | 17.67 | 22.84 | 26.61 (+51%) |
+| Agentic 48K code decode | 16.02 | 22.56 | 26.76 (+67%) |
+| Prefill 32K | 262 | 280 | 402 (+53%) |
+| Tool result, 32K / 48K | 16.53 / 17.95 s | 14.35 / 14.48 | 9.92 / 10.15 (−40% / −43%) |
+
+MTP's draft pass also runs on prompt tokens, so turn 2's prefill drops from 420 to 353 tok/s next to plain `-ub 2048`.
+
+**4. k=4 experts (lossy): fast, and visibly worse.** `--override-kv qwen4exp.expert_used_count=int:4` on upstream,
+no rescale: prose decode 31.17 tok/s (+29% vs upstream), agentic 32K code 28.96 (+27%), tool result 13.05 s.
+But the coding reply changes in kind: it "finds" a bug that isn't one (`batch.seq_id[i]` → `batch.seq_id[i]`),
+stops after 141 tokens instead of 512, and turn 2 is a 32-token tool call instead of the code. Prose stays
+fluent. In the KL check (table above) k=4 raises perplexity 44% and its divergence is 18× the noise floor; k=6 is
+still +12% and 6.6×. Out, both. The paper's rescale of the kept experts' weights (Eq. 4) would need code and
+could only win back part of that.
+
+**5. Fewer threads for heat: no gain.** 10 minutes of back-to-back 512-token prose replies on upstream (tag
+`u-sustain-t6`/`-t4`): with 6 threads decode holds at 23.3 tok/s (median of 26 replies, 22.5–24.1, the last
+three no slower than the first three) while the package sits at 100 °C and is throttled 84% of the time;
+with 4 threads 23.0 (21.7–23.3), 87% throttled. Heat costs no decode speed over 10 minutes: the CPU clocks
+down to ~2.4–2.8 GHz and the expert work still keeps up.
 
 ## Phase 5: the implementation plan
 

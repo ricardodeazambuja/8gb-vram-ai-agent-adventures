@@ -5,18 +5,13 @@ Plan and results: [docs/qwen4-laptop-speed.md](../../docs/qwen4-laptop-speed.md)
 ## Now
 
 - Phases 0, 1, 2, 3: written up and committed (phase 1.7, heat over 10 min, still to run: `--workloads sustain`).
-- Phase 4 (probes), in this order. All on the upstream build unless said (`--env QWEN4_LLAMA=<abs path to
-  ../llama.cpp-qwen4-laptop>`, tag prefix `u-`):
-  1. Downloads running (`scripts/download-models.sh qwen4iq3 qwen4mtp qwen4codemtp`, log in the scratchpad).
-     Don't load a model until it ends. Then audit each new GGUF (`utils/audit-gguf.py`), record in docs/security.md.
-  2. KL check, upstream vs ours: `llama-perplexity` on both builds (both built), fixed text, base logits in the
-     scratchpad (~4 GB for 8K tokens).
-  3. Prefill: `-ub 2048` / `4096` with NCMOE 39/40 at 128K, and at 64K context; does it fit, what prefill.
-  4. MTP depth 1 (`--spec-type draft-mtp --spec-draft-n-max 1`, `--spec-draft-p-min`), built-in head vs Unsloth's
-     Q8_0 head (`--shard MTP/...`) vs CodeMTP (BF16, maybe quantize to Q8_0 with `llama-quantize`, built).
-  5. k=4 experts (`--override-kv qwen4exp.expert_used_count=int:4`), tool-less decode + a quality note (lossy).
-  6. UD-IQ3_XXS (lossy): decode, prefill, KL vs IQ4_XS.
-  7. Threads 4 vs 6 on the sustained run (heat).
+- Phase 4 done so far (committed, numbers in check_numbers.py): KL noise floor + upstream (same as floor);
+  -ub 2048/4096 (+NCMOE 40, 64K); MTP depth 1/2 (+p-min); candidate profile u-mtp1-ub2048-nc40; k=4/k=6 (out:
+  KLD 18x / 6.6x the floor); heat 10 min t6 vs t4 (no loss, no gain).
+- Phase 4 left: downloads running (`download-models.sh qwen4mtp qwen4codemtp qwen4iq3`, log
+  scratchpad/download2.log; no model loads until it ends) -> audit each GGUF, record in docs/security.md ->
+  probe Unsloth MTP head / CodeMTP head vs built-in head (acceptance, decode), UD-IQ3_XXS (speed + KL),
+  DFlash if time. GPU clock: needs root (nvidia-smi -lgc), batch for the user.
 - Then phase 5: implementation plan in the doc.
 
 ## Findings (details in the doc)
