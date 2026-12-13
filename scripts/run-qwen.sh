@@ -347,9 +347,10 @@ case "$QMODEL" in
     ALIAS=qwen4-35b-a3b
     _ngl=99; _ctx=65536; _minp=0
     _bin="${QWEN4_LLAMA:-$REPO_ROOT/../llama.cpp-qwen4-laptop}/build/bin/llama-server"
-    # Measured 2026-12-13 (docs/qwen4-laptop-speed.md): 64K default frees ~1.1 GB VRAM vs 128K, fitting
-    # -ub 4096 + MTP depth 1 + NCMOE 40 (~5.8 GB server peak, ~7.5 GB with daytime desktop); at CTX>65536
-    # (e.g. CTX=131072 opt-in) default batch/ubatch steps down to 2048 (~5.9 GB server).
+    # Measured 2026-12-13 (docs/qwen4-laptop-speed.md): 64K default + --spec-draft-n-ubatch 256 + q8_0 draft KV
+    # reclaims ~1.0 GB VRAM vs default MTP, fitting -ub 4096 + MTP depth 1 with blk.40 experts ON GPU + NCMOE 40
+    # (~5.3 GB server peak, +6-13% decode vs blk.40 on CPU); at CTX>65536 (e.g. CTX=131072 opt-in) default
+    # batch/ubatch steps down to 2048 so 128K + GPU blk.40 still fits comfortably.
     # GGML_OP_OFFLOAD_MIN_BATCH=192 avoids PCIe expert upload on short Pi turns (pp32 2.4x, pp64 1.8x faster).
     _ncmoe=40
     _batch=4096
@@ -636,8 +637,8 @@ if [ "$MTP" = 1 ]; then
     SPEC_ARGS=(--spec-type draft-mtp --spec-draft-p-min 0)
     echo ">> MTP: speculative decoding with the embedded MTP head (p_min forced to 0)"
   elif [ "$QMODEL" = qwen4 ]; then
-    SPEC_ARGS=(--spec-type draft-mtp --spec-draft-n-max 1 -ot 'blk\.40\.ffn_.*_exps=CPU')
-    echo ">> MTP: qwen4 depth-1 speculative decoding (MTP layer blk.40 experts on CPU)"
+    SPEC_ARGS=(--spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-n-ubatch 256 -ctkd "$KVQUANT" -ctvd "$KVQUANT")
+    echo ">> MTP: qwen4 depth-1 speculative decoding (blk.40 on GPU, draft ubatch 256, draft KV $KVQUANT)"
   else
     echo ">> MTP: ignored — dense models and qwen4 only"
   fi

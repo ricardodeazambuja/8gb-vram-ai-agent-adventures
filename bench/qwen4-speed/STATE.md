@@ -5,20 +5,26 @@ Read this file first on any restart.
 
 ## Now (2026-12-13)
 
-- **Stage 2 (zero-C++ defaults) implemented, verified, and committed:**
-  - `../llama.cpp-qwen4-laptop` checked out to pure upstream branch `qwen4-laptop` (`b344b48b1fd6c54eaaf976d1743f7f0459e5d196`) and rebuilt.
-  - Updated `config/llama-builds.conf`, `scripts/run-qwen.sh` (`CTX=65536`, `-ub 4096`, `NCMOE=40`, `MTP=1` with `blk.40` on CPU, `GGML_OP_OFFLOAD_MIN_BATCH=192`; `CTX=131072` auto-steps `-ub 2048`), `bench/qwen4-speed/harness.py` (`llama_commit` fix), and docs (`qwen4-laptop-speed.md`, `models/qwen4-35b-a3b.md`, `llama-cpp-builds.md`, `getting-started.md`).
-  - Acceptance (`harness.py --tag stage2-default`, 2 runs, `greedy_check.py`: `all same`, `llama_commit = b344b48b1`):
-    prose **28.21 tok/s** (+22%), 16K decode **29.98** (+48%) / prefill **694.09** (2.51×), 32K prefill **680.40** (2.59×) / 3.5K tool **6.01 s** (−64%), 48K code decode **30.96 / 30.17 tok/s** (+93%, 91% draft accept) / 3.5K tool **6.00 s** (−67%); server VRAM peak **5,825–5,885 MiB**; GPU boosted `1,410–1,462 MHz` med (max `1,815 MHz`, `77 °C`, Dell `Balanced` mode).
-- **Root checks #1 & #2 done (`raw/root-readonly-20261213.txt`, `raw/root-p1b-p2-20261213.txt`):**
-  - RAM: 2 × 16 GB dual-channel dual-rank DDR4-2667 (`42.67 GB/s` theoretical, `37.5 GB/s` = 87.9%); Dell thermal mode is `Balanced` (`Performance` supported).
-  - `perf stat`: `IPC = 1.11`, **`dTLB-load-misses = 0.09%`** (huge pages dropped from C2 — AVX2 compute is the real CPU bottleneck).
-  - Thermal/turbo (`tg256 r=2`): `Balanced 100%` (`30.18 tok/s`, `1,680 MHz`) == `Performance 100%` (`30.15 tok/s`, `1,680 MHz`) on short bursts; `max_perf_pct=75` **hurt −16%** (`25.33 tok/s`, GPU dropped `1,680 → 1,298 MHz` because slower CPU widens GPU split gaps — CPU turbo cap dropped from C1, and C2 gets a double win!).
+- **Stage 2.5 (zero-C++ defaults) implemented, verified, and committed:**
+  - `../llama.cpp-qwen4-laptop` at pure stock upstream `b344b48b1fd6c54eaaf976d1743f7f0459e5d196` (branch `qwen4-laptop`, `pin_check` green); Dell SMBIOS thermal mode set to **`Performance`**.
+  - `scripts/run-qwen.sh` defaults for `qwen4`: `CTX=65536`, `-ub 4096`, `NCMOE=40`, `MTP=1` (**`--spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`**, **`blk.40` MTP experts on GPU**), `GGML_OP_OFFLOAD_MIN_BATCH=192`; `CTX=131072` opt-in auto-steps `-ub 2048` (`6,289 MiB` total / `1,498 MiB` free at startup).
+  - Acceptance (`stage2p5-default`, 2 full runs, `greedy_check.py stage2p5-default --ref stage2-default`: **`all same`**, 8/8 identical):
+    - Prose decode: **29.77 tok/s** (+29.0% vs `base`)
+    - 16K decode / prefill: **32.12 / 699.10 tok/s** (+58.0% / 2.53×)
+    - 32K prefill / 3.5K tool: **686.08 tok/s / 5.85 s** (2.61× / −64.6%)
+    - 48K code decode (t1 / t2) / 3.5K tool: **33.29 / 32.13 tok/s** (+107.8% / +104.9%, 2.08×!) / **5.94 s** (−66.9%, 3.02× faster)
+    - Server VRAM peak: **5,265 MiB** (`5,731 MiB` total — **−538 MiB below `base`**, **−620 MiB below Stage 2**); GPU SM `1,530–1,545 MHz` med, max `73–74 °C`.
+- **Pre-Stage-3 validation suite completed (4 tests):**
+  - **C5 VRAM goal solved with zero C++:** `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0` reclaimed `~1,020 MiB` (`1,112 → 167 MiB` MTP compute, `160 → 85 MiB` draft KV), fitting `blk.40` (`528 MiB`) on GPU with `−560 MiB` net VRAM savings.
+  - **C2 CPU hotspots pinned (`perf record`):** Excluding OpenMP spin (`36.96%` `n=1`, `25.80%` `n=2`), **`ggml_vec_dot_iq4_xs_q8_K` (`47.01%`) + `ggml_vec_dot_q4_K_q8_K` (`22.95%`)** are **96%+ of all CPU matmul compute** (`quantize_row_q8_K < 0.5%`). ABBA proved both `--poll 0` (−8.7%) and `GOMP_SPINCOUNT=0` (−24.2%) hurt via CPU-gap → GPU-downclock; keep default spin and test `GGML_OPENMP=OFF` in Stage 3.
+  - **10-min `sustain` (`stage2p5-perf-sustain`, Dell `Performance`):** 33 turns (vs 26), **`28.72 tok/s`** median (+23.3%), zero 10-min fade (`29.16 → 28.72`), steady `1,290 MHz` GPU at `73–75 °C`, `3,109 MHz` CPU, `5,243 MiB` server VRAM peak.
 - Numbers: `python3 bench/check_numbers.py` and `python3 utils/check_docs.py` both pass.
 - Downloads: ~196 GiB of superseded/unused models deleted on 2026-12-13 (disk 268 GiB free, 71% used on `/dev/sda1`); `UD-IQ4_XS` (both shards) and `mmproj-F16.gguf` remain intact.
 
-## Waiting on the user
+## Next / waiting on the user
 
-- Optional: whether to switch Dell thermal mode permanently to `Performance` (loud fans, helps only on multi-minute sustained soak; currently left in `Balanced`).
-- Remaining Stage 2 guardrails: full `pibench` (`high` and `low` thinking) and vision probe on the new defaults.
-- **Stage 3 (custom C++/CUDA/AVX2):** Ready to start in order of measured ROI: **C2** (Coffee Lake AVX2 repacked multi-token `IQ4_XS`/`Q4_K` `MUL_MAT_ID` — no huge pages, no hard `taskset`) → **C5** (shared MTP compute buffer, −1.34 GiB VRAM) → **C3** (async shared-expert overlap) → **C4** (double-buffered / layer-first PCIe prefill).
+- **Stage 2.5 guardrails:** Full `pibench` (`high` vs `low` thinking) and vision probe on the new defaults.
+- **Stage 3 (custom C++/AVX2 — starting directly at C2, C5 C++ skipped!):**
+  1. Quick A/B of `GGML_OPENMP=OFF` (native `ggml_threadpool` spin-polling vs `libgomp` team entry/exit overhead).
+  2. **C2:** Coffee Lake AVX2 repacked + multi-token (`M=1,2,4`) `MUL_MAT_ID` for `ggml_vec_dot_iq4_xs_q8_K` (67% of matmul) and `ggml_vec_dot_q4_K_q8_K` (33% of matmul).
+  3. Only after C2: CUDA-event GPU op profile → decide on **C3** (async overlap) vs **C4a** (double-buffered PCIe prefill, now comfortably fitting in VRAM thanks to −560 MiB saved!).

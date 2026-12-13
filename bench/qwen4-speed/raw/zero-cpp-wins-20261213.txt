@@ -1,0 +1,72 @@
+=== ZERO-C++ FOLLOW-UP (desktop VRAM=466 MiB) ===
+
+=== PART 1: 64K -ub 4096 MTP VRAM + speed with --spec-draft-n-ubatch & -ctkd/-ctvd q8_0 ===
+
+--- baseline-stage2-64k: startup VRAM=6089 MiB (server=+5623 MiB, peak=6283 MiB) ---
+  0.02.849.650 I load_tensors:        CUDA0 model buffer size =  2053.94 MiB
+  0.03.257.700 I llama_kv_cache:      CUDA0 KV buffer size =   680.00 MiB
+  0.03.260.119 I llama_kv_cache:      CUDA0 KV buffer size =   170.00 MiB
+  0.03.408.354 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  0.03.408.503 I common_speculative_init_result: creating MTP draft context against the target model '/home/ricardodeazambuja/backup/GitStuff/8gb-vram-ai-agent-adventures/models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+  0.03.410.801 I llama_kv_cache:      CUDA0 KV buffer size =   128.00 MiB
+  0.03.412.668 I llama_kv_cache:      CUDA0 KV buffer size =    32.00 MiB
+  0.03.527.468 I sched_reserve:      CUDA0 compute buffer size =  1112.12 MiB
+  0.03.528.209 I h_nextn_dev_alloc:      CUDA0 h_nextn buffer size =   128.03 MiB
+  0.03.530.270 I sched_reserve:      CUDA0 compute buffer size =  1112.12 MiB
+  0.04.334.294 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  code_11k: prompt=11447 in 17294 ms (661.91 tok/s) | gen=256 @ 31.47 tok/s | draft=123/131 (93.9%)
+  GPU: sm med=1620 (1080-1815) MHz, W med=67.1, max_gpuC=69, end_cpuC=100
+
+--- gpu-blk40-dub512-q8: startup VRAM=5637 MiB (server=+5171 MiB, peak=5765 MiB) ---
+  0.02.828.060 I load_tensors:        CUDA0 model buffer size =  2581.94 MiB
+  0.03.326.509 I llama_kv_cache:      CUDA0 KV buffer size =   680.00 MiB
+  0.03.328.829 I llama_kv_cache:      CUDA0 KV buffer size =   170.00 MiB
+  0.03.476.158 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  0.03.476.311 I common_speculative_init_result: creating MTP draft context against the target model '/home/ricardodeazambuja/backup/GitStuff/8gb-vram-ai-agent-adventures/models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+  0.03.478.381 I llama_kv_cache:      CUDA0 KV buffer size =    68.00 MiB
+  0.03.480.671 I llama_kv_cache:      CUDA0 KV buffer size =    17.00 MiB
+  0.03.510.032 I sched_reserve:      CUDA0 compute buffer size =   205.28 MiB
+  0.03.510.727 I h_nextn_dev_alloc:      CUDA0 h_nextn buffer size =   128.03 MiB
+  0.03.512.519 I sched_reserve:      CUDA0 compute buffer size =   205.28 MiB
+  0.04.398.964 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  code_11k: prompt=11447 in 17222 ms (664.66 tok/s) | gen=256 @ 33.28 tok/s | draft=123/131 (93.9%)
+  GPU: sm med=1538 (1050-1785) MHz, W med=72.2, max_gpuC=72, end_cpuC=100
+
+--- gpu-blk40-dub256-q8: startup VRAM=5599 MiB (server=+5133 MiB, peak=5723 MiB) ---
+  0.02.819.735 I load_tensors:        CUDA0 model buffer size =  2581.94 MiB
+  0.03.307.776 I llama_kv_cache:      CUDA0 KV buffer size =   680.00 MiB
+  0.03.310.079 I llama_kv_cache:      CUDA0 KV buffer size =   170.00 MiB
+  0.03.466.069 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  0.03.466.182 I common_speculative_init_result: creating MTP draft context against the target model '/home/ricardodeazambuja/backup/GitStuff/8gb-vram-ai-agent-adventures/models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+  0.03.468.149 I llama_kv_cache:      CUDA0 KV buffer size =    68.00 MiB
+  0.03.470.281 I llama_kv_cache:      CUDA0 KV buffer size =    17.00 MiB
+  0.03.493.208 I sched_reserve:      CUDA0 compute buffer size =   167.11 MiB
+  0.03.493.880 I h_nextn_dev_alloc:      CUDA0 h_nextn buffer size =   128.03 MiB
+  0.03.495.561 I sched_reserve:      CUDA0 compute buffer size =   167.11 MiB
+  0.04.393.456 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  code_11k: prompt=11447 in 16912 ms (676.84 tok/s) | gen=256 @ 33.34 tok/s | draft=123/131 (93.9%)
+  GPU: sm med=1650 (1095-1785) MHz, W med=73.3, max_gpuC=72, end_cpuC=97
+
+--- cpu-blk40-dub512-q8: startup VRAM=5149 MiB (server=+4683 MiB, peak=5291 MiB) ---
+  0.02.816.840 I load_tensors:        CUDA0 model buffer size =  2053.94 MiB
+  0.03.218.993 I llama_kv_cache:      CUDA0 KV buffer size =   680.00 MiB
+  0.03.221.374 I llama_kv_cache:      CUDA0 KV buffer size =   170.00 MiB
+  0.03.366.784 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  0.03.366.935 I common_speculative_init_result: creating MTP draft context against the target model '/home/ricardodeazambuja/backup/GitStuff/8gb-vram-ai-agent-adventures/models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+  0.03.368.945 I llama_kv_cache:      CUDA0 KV buffer size =    68.00 MiB
+  0.03.371.155 I llama_kv_cache:      CUDA0 KV buffer size =    17.00 MiB
+  0.03.400.196 I sched_reserve:      CUDA0 compute buffer size =   244.01 MiB
+  0.03.400.906 I h_nextn_dev_alloc:      CUDA0 h_nextn buffer size =   128.03 MiB
+  0.03.402.724 I sched_reserve:      CUDA0 compute buffer size =   244.01 MiB
+  0.04.391.506 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  0.31.224.906 W ~llama_context:      CUDA0 compute buffer size of 256.7365 MiB, does not match expectation of 244.0078 MiB
+  code_11k: prompt=11447 in 18687 ms (612.57 tok/s) | gen=256 @ 30.71 tok/s | draft=123/131 (93.9%)
+  GPU: sm med=1530 (1020-1785) MHz, W med=70.2, max_gpuC=73, end_cpuC=99
+
+=== PART 2: ABBA --poll 50 vs 0 (NCMOE 40, tg256 r=2, -t 6) ===
+run 1 poll=50: avg=29.21 +/- 0.33 tok/s | GPU sm med=1575 MHz, W med=62.6, max_gpuC=74, end_cpuC=88
+run 2 poll= 0: avg=26.74 +/- 0.57 tok/s | GPU sm med=1395 MHz, W med=52.6, max_gpuC=74, end_cpuC=88
+run 3 poll= 0: avg=26.44 +/- 0.59 tok/s | GPU sm med=1350 MHz, W med=51.6, max_gpuC=74, end_cpuC=88
+run 4 poll=50: avg=29.03 +/- 0.32 tok/s | GPU sm med=1560 MHz, W med=62.7, max_gpuC=76, end_cpuC=89
+ABBA mean poll=50: decode=29.12 tok/s, sm=1568 MHz, max_gpuC=75.0, end_cpuC=88.5
+ABBA mean poll= 0: decode=26.59 tok/s, sm=1372 MHz, max_gpuC=74.0, end_cpuC=88.0

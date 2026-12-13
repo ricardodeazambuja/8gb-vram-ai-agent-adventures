@@ -345,6 +345,31 @@ same("qwen4-speed root P1b+P2: IPC, dTLB miss %, tg256 tok/s (Balanced 100 / Per
       float(re.search(r"([\d.]+)%\s+of all dTLB cache accesses", _rp).group(1)),
       tuple(_rp_ts)),
      (1.11, 0.09, (30.18, 30.15, 25.33)))
+_ps = open(os.path.join(QS, "raw/pre-stage3-nonroot-20261213.txt")).read()
+_zc = open(os.path.join(QS, "raw/zero-cpp-wins-20261213.txt")).read()
+_gp = open(os.path.join(QS, "raw/gomp-spincount-20261213.txt")).read()
+same("qwen4-speed pre-stage3: blk40 GPU vs CPU ABBA decode (prose, 11K code, 7K tool)",
+     tuple(tuple(float(x) for x in m) for m in re.findall(r"(prose|code_8k|tool_3k)\s+: decode CPU=([\d.]+) vs GPU=([\d.]+)", _ps) for m in [m[1:]]),
+     ((27.91, 29.67), (29.19, 32.87), (30.63, 32.59)))
+same("qwen4-speed pre-stage3: 64K -dub 256 q8 + GPU blk40 (peak VRAM MiB, 11K prefill, decode)",
+     tuple(float(x) for x in re.search(r"gpu-blk40-dub256-q8:.*peak=(\d+) MiB[\s\S]*?code_11k:.*?\(([\d.]+) tok/s\) \| gen=256 @ ([\d.]+) tok/s", _zc).groups()),
+     (5723.0, 676.84, 33.34))
+same("qwen4-speed pre-stage3: ABBA GOMP_SPINCOUNT (default / 30k / 5k / 0)",
+     tuple(float(re.search(rf"{k}\s+: decode=([\d.]+) tok/s", _gp).group(1)) for k in ("default", "spin30000", "spin5000", "spin0")),
+     (29.65, 29.26, 25.58, 22.48))
+same("qwen4-speed pre-stage3: 10-min sustain Performance + GPU blk40 (turns, med tok/s, peak VRAM MiB)",
+     (len(_qs["stage2p5-perf-sustain"][0]["metrics"]["sustain"][0]),
+      round(statistics.median(r["decode_tps"] for r in _qs["stage2p5-perf-sustain"][0]["metrics"]["sustain"][0]), 2),
+      _qs["stage2p5-perf-sustain"][0]["peak_vram_mib"]),
+     (33, 28.72, 5713.0))
+same("qwen4-speed stage 2.5: prose, 16K decode/prefill, 32K prefill/tool s, 48K t1/t2 decode & tool s, peak VRAM MiB",
+     (qs_median("stage2p5-default", "prose_decode")[0],
+      qs_median("stage2p5-default", "ctx16k_decode")[0], qs_median("stage2p5-default", "ctx16k_prefill")[0],
+      qs_median("stage2p5-default", "a32k_t1_prefill")[0], qs_median("stage2p5-default", "a32k_t2_ttft_s")[0],
+      qs_median("stage2p5-default", "a48k_t1_decode")[0], qs_median("stage2p5-default", "a48k_t2_decode")[0],
+      qs_median("stage2p5-default", "a48k_t2_ttft_s")[0],
+      statistics.median(r["peak_vram_mib"] for r in _qs["stage2p5-default"])),
+     (29.77, 32.12, 699.1, 686.08, 5.85, 33.29, 32.13, 5.94, 5731.0))
 
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

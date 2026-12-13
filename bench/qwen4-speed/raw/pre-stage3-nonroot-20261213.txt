@@ -1,0 +1,159 @@
+=== TEST 1: Verbose (-lv 4) VRAM breakdown at 64K -ub 4096 (no-MTP vs MTP1) ===
+Baseline desktop VRAM: 466 MiB
+
+--- no-mtp: total VRAM=4643 MiB (server +4177 MiB) ---
+  0.00.307.530 I cmn  common_param:   - CUDA0   : NVIDIA GeForce RTX 2070 with Max-Q Design (7785 MiB, 7221 MiB free)
+  0.00.307.539 I cmn  common_param:   - CPU     : Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz (31905 MiB, 31905 MiB free)
+  0.00.797.394 I common_memory_breakdown_print: | memory breakdown [MiB]                 | total   free     self   model   context   compute    unaccounted |
+  0.00.849.149 I common_params_fit_impl: projected to use 4058 MiB of device memory vs. 7221 MiB of free device memory
+  0.00.849.154 I common_params_fit_impl: will leave 3162 >= 1024 MiB of free device memory, no changes needed
+  0.00.910.539 I llama_prepare_model_devices: using device CUDA0 (NVIDIA GeForce RTX 2070 with Max-Q Design) (0000:01:00.0) - 7221 MiB free
+  0.01.122.677 I add: tensor per_layer_token_embd.weight (size = 10986 MiB) lazy read enabled
+  0.01.241.405 W model has unused tensor blk.40.ffn_gate_exps.weight (size = 184549376 bytes) -- ignoring
+  0.02.379.188 I load_tensors: offloaded 42/42 layers to GPU
+  0.02.379.191 I load_tensors:   CPU_Mapped model buffer size = 16640.00 MiB
+  0.02.379.192 I load_tensors:   CPU_Mapped model buffer size =   333.44 MiB
+  0.02.379.193 I load_tensors:        CUDA0 model buffer size =  2015.56 MiB
+  0.02.379.194 I load_tensors:   CPU_Mapped model buffer size = 10986.57 MiB
+  0.02.777.855 I llama_context: n_ctx                 = 65536
+  0.02.777.855 I llama_context: n_ctx_seq             = 65536
+  0.02.777.855 I llama_context: n_batch               = 4096
+  0.02.777.855 I llama_context: n_ubatch              = 4096
+  0.02.777.861 I llama_context: n_ctx_seq (65536) < n_ctx_train (1048576) -- the full capacity of the model will not be utilized
+  0.02.778.895 I llama_context:  CUDA_Host  output buffer size =     0.95 MiB
+  0.02.781.463 I llama_kv_cache:      CUDA0 KV buffer size =   680.00 MiB
+  0.02.781.467 I llama_kv_cache: size =  680.00 MiB ( 65536 cells,  10 layers,  1/1 seqs), K (q8_0):  340.00 MiB, V (q8_0):  340.00 MiB
+  0.02.781.594 I init_rotation:      CUDA0 rotation buffer size =     2.66 MiB
+  0.02.782.601 I llama_memory_recurrent:      CUDA0 RS buffer size =    63.09 MiB
+  0.02.782.608 I llama_memory_recurrent: size =   63.09 MiB (     1 cells,  40 layers,  1 seqs  0 rs_seq), R (f32):    2.81 MiB, S (f32):   60.00 MiB, P (f32):    0.28 MiB
+  0.02.783.726 I llama_kv_cache:      CUDA0 KV buffer size =   170.00 MiB
+  0.02.783.730 I llama_kv_cache: size =  170.00 MiB ( 65536 cells,  10 layers,  1/1 seqs), K (q8_0):  170.00 MiB, V (q8_0):    0.00 MiB
+  0.02.783.856 I init_rotation:      CUDA0 rotation buffer size =     2.50 MiB
+  0.02.784.438 I sched_reserve: reserving ...
+  0.02.924.242 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  0.02.924.246 I sched_reserve:  CUDA_Host compute buffer size =   289.95 MiB
+  0.02.924.250 I sched_reserve: graph (pp bs=4096, tg bs=1): nodes = 5529 / 5529, splits = 121 / 82, input objects = 6 / 6, input tensors = 18 / 18
+  0.02.924.250 I sched_reserve: reserve took 139.81 ms, sched copies = 1
+  0.03.045.485 I srv    load_model: prompt cache is enabled, size limit: 8192 MiB
+  0.03.684.131 I common_memory_breakdown_print: | memory breakdown [MiB]                 | total   free     self   model   context   compute    unaccounted |
+
+--- mtp1-blk40-cpu: total VRAM=6089 MiB (server +5623 MiB) ---
+  0.00.255.896 I cmn  common_param:   - CUDA0   : NVIDIA GeForce RTX 2070 with Max-Q Design (7785 MiB, 7221 MiB free)
+  0.00.255.905 I cmn  common_param:   - CPU     : Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz (31905 MiB, 31905 MiB free)
+  0.00.761.890 I common_memory_breakdown_print: | memory breakdown [MiB]                 | total   free     self   model   context   compute    unaccounted |
+  0.01.245.425 I common_memory_breakdown_print: | memory breakdown [MiB]                 | total   free     self   model   context   compute    unaccounted |
+  0.01.298.777 I common_params_fit_impl: projected to use 5372 MiB of device memory vs. 7221 MiB of free device memory
+  0.01.298.782 I common_params_fit_impl: will leave 1848 >= 1024 MiB of free device memory, no changes needed
+  0.01.363.129 I llama_prepare_model_devices: using device CUDA0 (NVIDIA GeForce RTX 2070 with Max-Q Design) (0000:01:00.0) - 7221 MiB free
+  0.01.571.168 I add: tensor per_layer_token_embd.weight (size = 10986 MiB) lazy read enabled
+  0.02.847.096 I load_tensors: offloaded 42/42 layers to GPU
+  0.02.847.100 I load_tensors:   CPU_Mapped model buffer size = 16640.00 MiB
+  0.02.847.100 I load_tensors:   CPU_Mapped model buffer size =   176.00 MiB
+  0.02.847.101 I load_tensors:   CPU_Mapped model buffer size =   176.00 MiB
+  0.02.847.102 I load_tensors:   CPU_Mapped model buffer size =   176.00 MiB
+  0.02.847.102 I load_tensors:   CPU_Mapped model buffer size =   333.44 MiB
+  0.02.847.103 I load_tensors:        CUDA0 model buffer size =  2053.94 MiB
+  0.02.847.104 I load_tensors:   CPU_Mapped model buffer size = 10986.57 MiB
+  0.03.255.914 I llama_context: n_ctx                 = 65536
+  0.03.255.914 I llama_context: n_ctx_seq             = 65536
+  0.03.255.915 I llama_context: n_batch               = 4096
+  0.03.255.915 I llama_context: n_ubatch              = 4096
+  0.03.255.921 I llama_context: n_ctx_seq (65536) < n_ctx_train (1048576) -- the full capacity of the model will not be utilized
+  0.03.256.856 I llama_context:  CUDA_Host  output buffer size =     0.95 MiB
+  0.03.259.700 I llama_kv_cache:      CUDA0 KV buffer size =   680.00 MiB
+  0.03.259.704 I llama_kv_cache: size =  680.00 MiB ( 65536 cells,  10 layers,  1/1 seqs), K (q8_0):  340.00 MiB, V (q8_0):  340.00 MiB
+  0.03.259.869 I init_rotation:      CUDA0 rotation buffer size =     2.66 MiB
+  0.03.260.922 I llama_memory_recurrent:      CUDA0 RS buffer size =    66.45 MiB
+  0.03.260.930 I llama_memory_recurrent: size =   66.45 MiB (     1 cells,  40 layers,  1 seqs  1 rs_seq replay), R (f32):    4.69 MiB, S (f32):   61.42 MiB, P (f32):    0.34 MiB
+  0.03.262.024 I llama_kv_cache:      CUDA0 KV buffer size =   170.00 MiB
+  0.03.262.028 I llama_kv_cache: size =  170.00 MiB ( 65536 cells,  10 layers,  1/1 seqs), K (q8_0):  170.00 MiB, V (q8_0):    0.00 MiB
+  0.03.262.149 I init_rotation:      CUDA0 rotation buffer size =     2.50 MiB
+  0.03.262.727 I sched_reserve: reserving ...
+  0.03.410.357 I sched_reserve:      CUDA0 compute buffer size =  1125.16 MiB
+  0.03.410.361 I sched_reserve:  CUDA_Host compute buffer size =   289.95 MiB
+  0.03.410.364 I sched_reserve: graph (pp bs=4096, tg bs=1): nodes = 6883 / 6883, splits = 121 / 82, input objects = 6 / 6, input tensors = 20 / 20
+  0.03.410.365 I sched_reserve: reserve took 147.64 ms, sched copies = 1
+  0.03.410.472 I common_speculative_init_result: creating MTP draft context against the target model '/home/ricardodeazambuja/backup/GitStuff/8gb-vram-ai-agent-adventures/models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+  0.03.410.490 I llama_context: n_ctx                 = 65536
+  0.03.410.491 I llama_context: n_ctx_seq             = 65536
+  0.03.410.491 I llama_context: n_batch               = 4096
+  0.03.410.491 I llama_context: n_ubatch              = 4096
+  0.03.410.495 I llama_context: n_ctx_seq (65536) < n_ctx_train (1048576) -- the full capacity of the model will not be utilized
+  0.03.410.598 I llama_context:  CUDA_Host  output buffer size =     0.95 MiB
+  0.03.412.713 I llama_kv_cache:      CUDA0 KV buffer size =   128.00 MiB
+  0.03.412.717 I llama_kv_cache: size =  128.00 MiB ( 65536 cells,   1 layers,  1/1 seqs), K (f16):   64.00 MiB, V (f16):   64.00 MiB
+  0.03.412.730 I llama_memory_recurrent: size =    0.00 MiB (     1 cells,  40 layers,  1 seqs  0 rs_seq), R (f32):    0.00 MiB, S (f32):    0.00 MiB, P (f32):    0.00 MiB
+  0.03.414.601 I llama_kv_cache:      CUDA0 KV buffer size =    32.00 MiB
+  0.03.414.605 I llama_kv_cache: size =   32.00 MiB ( 65536 cells,   1 layers,  1/1 seqs), K (f16):   32.00 MiB, V (f16):    0.00 MiB
+  0.03.414.611 I sched_reserve: reserving ...
+  0.03.530.832 I sched_reserve:      CUDA0 compute buffer size =  1112.12 MiB
+  0.03.530.837 I sched_reserve:  CUDA_Host compute buffer size =   289.66 MiB
+  0.03.530.840 I sched_reserve: graph (pp bs=4096, tg bs=1): nodes = 166 / 166, splits = 5 / 4, input objects = 5 / 5, input tensors = 14 / 14
+  0.03.530.841 I sched_reserve: reserve took 116.23 ms, sched copies = 1
+  0.03.531.561 I h_nextn_dev_alloc:      CUDA0 h_nextn buffer size =   128.03 MiB
+  0.03.532.778 I sched_reserve: reserving ...
+  0.03.533.660 I sched_reserve:      CUDA0 compute buffer size =  1112.12 MiB
+  0.03.533.663 I sched_reserve:  CUDA_Host compute buffer size =   289.66 MiB
+  0.03.533.666 I sched_reserve: graph (pp bs=4096, tg bs=1): nodes = 172 / 172, splits = 5 / 4, input objects = 6 / 6, input tensors = 14 / 14
+  0.03.533.666 I sched_reserve: reserve took 0.89 ms, sched copies = 1
+  0.03.592.906 I srv    load_model: prompt cache is enabled, size limit: 8192 MiB
+  0.04.299.089 I common_memory_breakdown_print: | memory breakdown [MiB]                 | total   free     self   model   context   compute    unaccounted |
+
+=== TEST 3a: llama-bench --poll 0 vs 50 vs 100 (NCMOE 40, tg128 r=3, -t 6) ===
+poll=  0: avg=29.43 +/- 0.12 tok/s (samples=[29.46, 29.53, 29.29]) | GPU sm med=1785 (1770-1815) MHz, W med=72.1, max_gpuC=69, end_cpuC=73
+poll= 50: avg=29.14 +/- 0.10 tok/s (samples=[29.17, 29.23, 29.03]) | GPU sm med=1785 (1770-1785) MHz, W med=74.6, max_gpuC=73, end_cpuC=84
+poll=100: avg=29.17 +/- 0.13 tok/s (samples=[29.32, 29.08, 29.1]) | GPU sm med=1785 (1770-1785) MHz, W med=75.3, max_gpuC=74, end_cpuC=87
+
+=== TEST 2: blk.40 (MTP experts, 528 MiB) CPU vs GPU ABBA (16K, -ub 4096, NCMOE 40, MTP1) ===
+
+--- blk40-cpu-1 (startup VRAM=5331 MiB, server=+4865 MiB, peak=5525 MiB) ---
+  0.02.795.317 I load_tensors:        CUDA0 model buffer size =  2053.94 MiB
+  0.03.321.314 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  0.03.415.941 I sched_reserve:      CUDA0 compute buffer size =  1112.06 MiB
+  0.03.418.000 I sched_reserve:      CUDA0 compute buffer size =  1112.06 MiB
+  0.04.339.657 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  GPU: sm med=1350 (990-1785) MHz, W med=64.2, max_gpuC=73, end_cpuC=100
+  prose   : prompt=50 (cache=0) in 1000.2 ms (49.99 tok/s) | gen=256 @ 28.36 tok/s | draft=107/148 (72.3%)
+  code_8k : prompt=11434 (cache=13) in 16980.1 ms (673.38 tok/s) | gen=256 @ 27.48 tok/s | draft=121/134 (90.3%)
+  tool_3k : prompt=7180 (cache=7351) in 11027.9 ms (651.08 tok/s) | gen=256 @ 30.60 tok/s | draft=120/135 (88.9%)
+
+--- blk40-gpu-1 (startup VRAM=5645 MiB, server=+5179 MiB, peak=5879 MiB) ---
+  0.02.797.288 I load_tensors:        CUDA0 model buffer size =  2581.94 MiB
+  0.03.394.239 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  0.03.476.256 I sched_reserve:      CUDA0 compute buffer size =   899.00 MiB
+  0.03.478.383 I sched_reserve:      CUDA0 compute buffer size =   899.00 MiB
+  0.04.358.842 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  0.56.470.682 W ~llama_context:      CUDA0 compute buffer size of 938.8414 MiB, does not match expectation of 899.0013 MiB
+  GPU: sm med=1470 (1020-1785) MHz, W med=64.0, max_gpuC=75, end_cpuC=100
+  prose   : prompt=50 (cache=0) in 951.6 ms (52.54 tok/s) | gen=256 @ 29.92 tok/s | draft=107/148 (72.3%)
+  code_8k : prompt=11434 (cache=13) in 16377.4 ms (698.16 tok/s) | gen=256 @ 33.02 tok/s | draft=121/134 (90.3%)
+  tool_3k : prompt=7180 (cache=7351) in 10813.8 ms (663.96 tok/s) | gen=256 @ 32.77 tok/s | draft=120/135 (88.9%)
+
+--- blk40-gpu-2 (startup VRAM=5645 MiB, server=+5179 MiB, peak=5879 MiB) ---
+  0.02.822.013 I load_tensors:        CUDA0 model buffer size =  2581.94 MiB
+  0.03.421.875 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  0.03.504.207 I sched_reserve:      CUDA0 compute buffer size =   899.00 MiB
+  0.03.506.182 I sched_reserve:      CUDA0 compute buffer size =   899.00 MiB
+  0.04.390.976 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  0.56.899.351 W ~llama_context:      CUDA0 compute buffer size of 938.8414 MiB, does not match expectation of 899.0013 MiB
+  GPU: sm med=1440 (1005-1785) MHz, W med=66.4, max_gpuC=75, end_cpuC=100
+  prose   : prompt=50 (cache=0) in 979.3 ms (51.06 tok/s) | gen=256 @ 29.42 tok/s | draft=107/148 (72.3%)
+  code_8k : prompt=11434 (cache=13) in 16440.9 ms (695.46 tok/s) | gen=256 @ 32.71 tok/s | draft=121/134 (90.3%)
+  tool_3k : prompt=7180 (cache=7351) in 10814.4 ms (663.93 tok/s) | gen=256 @ 32.40 tok/s | draft=120/135 (88.9%)
+
+--- blk40-cpu-2 (startup VRAM=5331 MiB, server=+4865 MiB, peak=5525 MiB) ---
+  0.02.804.308 I load_tensors:        CUDA0 model buffer size =  2053.94 MiB
+  0.03.315.750 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  0.03.398.283 I sched_reserve:      CUDA0 compute buffer size =  1112.06 MiB
+  0.03.400.114 I sched_reserve:      CUDA0 compute buffer size =  1112.06 MiB
+  0.04.337.067 I sched_reserve:      CUDA0 compute buffer size =  1124.66 MiB
+  GPU: sm med=1440 (1035-1785) MHz, W med=63.2, max_gpuC=75, end_cpuC=99
+  prose   : prompt=50 (cache=0) in 988.8 ms (50.57 tok/s) | gen=256 @ 27.45 tok/s | draft=107/148 (72.3%)
+  code_8k : prompt=11434 (cache=13) in 16699.6 ms (684.69 tok/s) | gen=256 @ 30.89 tok/s | draft=121/134 (90.3%)
+  tool_3k : prompt=7180 (cache=7351) in 11052.8 ms (649.61 tok/s) | gen=256 @ 30.66 tok/s | draft=120/135 (88.9%)
+
+--- ABBA medians (blk40-cpu vs blk40-gpu) ---
+  prose   : decode CPU=27.91 vs GPU=29.67 (+6.3%) | prefill CPU=50.3 (994 ms) vs GPU=51.8 (965 ms, -2.9%)
+  code_8k : decode CPU=29.19 vs GPU=32.87 (+12.6%) | prefill CPU=679.0 (16840 ms) vs GPU=696.8 (16409 ms, -2.6%)
+  tool_3k : decode CPU=30.63 vs GPU=32.59 (+6.4%) | prefill CPU=650.3 (11040 ms) vs GPU=663.9 (10814 ms, -2.0%)
+Greedy output head parity (blk40-cpu-1 vs blk40-gpu-1): SAME

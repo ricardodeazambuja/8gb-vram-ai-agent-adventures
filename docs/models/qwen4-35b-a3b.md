@@ -5,10 +5,10 @@
 > | | |
 > |---|---|
 > | On disk | 32 GB in two shards (`UD-IQ4_XS`: 20.5 GB model + 11.5 GB n-gram table, read from disk on demand) + 0.9 GB vision projector |
-> | Where it lives | All 40 main layers' experts (`NCMOE 40`) + `blk.40` MTP experts in RAM, n-gram table on disk, everything else on GPU; ~21 GB RAM |
+> | Where it lives | All 40 main layers' experts (`NCMOE 40`) in RAM, n-gram table on disk, **`blk.40` MTP experts + everything else on GPU** (`--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`); ~21 GB RAM |
 > | Context | **64K** default (`CTX=131072` for 128K opt-in; the model does 1M) |
-> | Generation | **28–31 tok/s** (`b344b48b1` + MTP depth 1, 2026-12-13; 25.3 tok/s on 2026-12-04 build) |
-> | Prompt processing | **680–694 tok/s** (16K–32K at `-ub 4096`; 273 tok/s on 2026-12-04 build); **6.0 s** for a 3.5K tool result |
+> | Generation | **30–33 tok/s** (`b344b48b1` + MTP depth 1 on GPU, 2026-12-13; 25.3 tok/s on 2026-12-04 build) |
+> | Prompt processing | **686–699 tok/s** (16K–32K at `-ub 4096`; 273 tok/s on 2026-12-04 build); **5.9 s** for a 3.5K tool result |
 > | Code check | correct, 0/500 wrong, 991 tokens |
 > | [pibench](../pibench.md) | **17/18** solved (99% of hidden tests), **1.6 min** median per run |
 > | [Vision probe](../vision-probe.md) | **97%**: OCR, understanding and CAD perfect; boxes 89%, and 78% in pixels as asked (Qwen3.6: 7%) |
@@ -86,7 +86,7 @@ All on the laptop (RTX 2070 Max-Q 8 GB, 32 GB RAM), 128K context, q8_0 KV, 2026-
 
 | Setup | Decode | Prompt (16K tokens) | VRAM |
 |---|---:|---:|---|
-| **Current default (2026-12-13, `b344b48b1`, 64K, `-ub 4096`, `NCMOE 40`, MTP 1, `offload=192`)** | **28.2 prose / 31.0 code (48K)** | **694 tok/s** (3.5K tool: **6.0 s**) | 5.8–5.9 GB server (~7.5 GB daytime) |
+| **Current default (2026-12-13, `b344b48b1`, 64K, `-ub 4096`, `NCMOE 40`, MTP 1 `blk.40` GPU + `-dub 256`, `offload=192`)** | **29.8 prose / 33.3 code (48K)** | **699 tok/s** (3.5K tool: **5.9 s**) | **5.3 GB server** (~6.9 GB daytime) |
 | Initial 2026-12-04 default (static, `NCMOE 38`, `-ub 1024`, 128K) | **25.3 tok/s** | **273 tok/s** | own peak 7356 MiB with the desktop |
 | Expert cache 1100 MiB, max batch 128 (same VRAM, 2026-12-04) | 25.5 tok/s | 159 tok/s | |
 | MTP draft depth 1 (`NCMOE 39`, MTP experts on CPU, 2026-12-04) | 24.7 tok/s | 246 tok/s | 7321 MiB |
