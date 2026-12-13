@@ -534,16 +534,16 @@ Hardware-specific findings and custom-software opportunities for running Qwen4-3
 
 #### Custom-software & system-level tracks (C1–C7)
 
-1. **C1 — Unlock GPU boost clock + rebalance Dell G7 7590 shared heatpipe (zero C++):**
-   - Diagnose and lift the 885 MHz clamp: check `smbios-thermal-ctl -g` / `performance` mode, test `nvidia-smi -lgc`, and if still clamped under OpenRM/GSP (`580.196.07`), test the proprietary kernel module with `NVreg_EnableGpuFirmware=0` (and verify full-wattage AC adapter detection).
-   - Cap CPU `max_perf_pct` (~70–75% ≈ 2.8–3.0 GHz, or PL1 ~35–40 W): Phase 4 #5 proved CPU throttling to 2.4–2.8 GHz costs zero decode speed, so capping turbo drops CPU temp from 100 °C to ~80–85 °C and hands 25–30 W of shared-cooler headroom to the RTX 2070 Max-Q.
-   - **Expected impact:** −6 to −8 ms/token lossless decode (+18–25%) and ~1.5× faster GPU prefill compute; stacks multiplicatively with C2–C6.
+1. **C1 — GPU boost clock & Dell G7 7590 thermal mode (zero C++; probed & narrowed 2026-12-13):**
+   - **Verified working without driver changes:** P1a showed the RTX 2070 Max-Q boosts to `1,605–1,815 MHz` (`1,410–1,462 MHz` median on `stage2-default` acceptance) out of the box on stock OpenRM/GSP `580.196.07` (`Balanced` mode).
+   - **Dropped CPU `max_perf_pct=75` turbo capping:** Root probe P1b ([`root-p1b-p2-20261213.txt`](../bench/qwen4-speed/raw/root-p1b-p2-20261213.txt)) measured **−16.0% decode** (`30.15 → 25.33 tok/s`) because slowing CPU experts widens GPU idle gaps between splits, causing the GPU boost governor to downclock (`1,680 → 1,298 MHz`).
+   - **Remaining optional tweak:** Dell `smbios-thermal-ctl --set-thermal-mode=performance` matches `Balanced` on 17 s bursts (`30.15` vs `30.18 tok/s`, both `1,680 MHz`), so it is only worth enabling permanently if multi-minute sustained soak throttling matters more than fan noise.
 
-2. **C2 — Custom Coffee Lake AVX2 repacked + multi-token `IQ4_XS` kernel (`ggml-cpu`):**
-   - `ffn_gate_exps` and `ffn_up_exps` (11,232 MiB across 41 layers) are `IQ4_XS` with no repacked AVX2 kernel ([`mmid-cpu-perf.txt`](../bench/qwen4-speed/raw/mmid-cpu-perf.txt): `IQ4_XS` 149.4 µs vs `Q4_K` 114.7 µs). On Coffee Lake AVX2 (no AVX-512/VNNI), `vpshufb` runs only on Port 5 while `vpmaddubsw`/`vpmaddwd` run on Ports 0+1; stock `vec_dot_iq4_xs_q8_K` unpacks 6-bit `scales_l`/`scales_h` inside the inner loop and processes 1 token at a time (unpacking twice on shared MTP verify experts).
-   - Implement load-time 8-row repacking of `IQ4_XS` with pre-unpacked `int8_t[8]` scales (+2.9% RAM, **100% bit-identical weights**, no 21 GB `Q4_K_M` download) plus an `M = 1, 2, 4` token register-tiled AVX2 kernel (1× Port-5 LUT unpack amortized across 2 tokens for MTP verify or 4 tokens for short CPU prefill).
-   - Pin 6 threads to the 6 physical cores and benchmark `MADV_HUGEPAGE` (2 MiB anonymous pages for repacked experts, raising Coffee Lake's 1,536-entry L2 dTLB reach from 6 MiB to 3 GiB across 16.6–17.5 GB of CPU experts).
-   - **Expected impact:** Single-token CPU experts 17.7 ms → ~13.8–14.5 ms (saturating 37.5 GB/s DDR4); ~35–45% cheaper shared-expert compute on MTP verify.
+2. **C2 — Custom Coffee Lake AVX2 repacked + multi-token `IQ4_XS` & `Q4_K` `MUL_MAT_ID` kernel (`ggml-cpu`, #1 Stage 3 priority):**
+   - `ffn_gate_exps` and `ffn_up_exps` (11,232 MiB across 41 layers) are `IQ4_XS` with no repacked AVX2 kernel ([`mmid-cpu-perf.txt`](../bench/qwen4-speed/raw/mmid-cpu-perf.txt): `IQ4_XS` 149.4 µs vs `Q4_K` 114.7 µs at `n=1`). On Coffee Lake AVX2 (no AVX-512/VNNI), `vpshufb` runs only on Port 5 while `vpmaddubsw`/`vpmaddwd` run on Ports 0+1; stock `vec_dot_iq4_xs_q8_K` unpacks 6-bit `scales_l`/`scales_h` inside the inner loop and processes 1 token at a time. Furthermore, P2 `test-backend-ops` showed multi-token (`n=4/8`) efficiency collapses for **both** `IQ4_XS` (`163.9 → 139.7 / 131.3 GFLOPS`) and `Q4_K` (`210.3 → 141.0 / 138.3 GFLOPS`), and root `perf stat` (`IPC = 1.11`, `dTLB-load-misses = 0.09%`) confirmed AVX2 compute + barrier overhead as the bottleneck.
+   - Implement load-time 8-row repacking of `IQ4_XS` with pre-unpacked `int8_t[8]` scales (+2.9% RAM, **100% bit-identical weights**, no 21 GB `Q4_K_M` download) plus an `M = 1, 2, 4` token register-tiled AVX2 `MUL_MAT_ID` kernel for both `IQ4_XS` (`gate`/`up`) and `Q4_K` (`down`) so 1× weight unpack amortizes across 2 tokens (MTP verify) or 4 tokens (short CPU prefill).
+   - **Dropped from C2 (falsified 2026-12-13):** Hard `taskset -c 0-5` core pinning (measured slower: `27.77` vs `29.59 tok/s`) and 2 MiB huge pages `MADV_HUGEPAGE` (`perf stat` measured `dTLB-load-misses = 0.09%`, ~0.6% of cycles).
+   - **Expected impact:** Cuts the ~18.7 ms (55% of token at 1,755 MHz) CPU expert phase toward the 37.5 GB/s DDR4 ceiling, speeds up MTP-verify shared experts, and delivers a **double win** by shrinking GPU split idle gaps so the GPU boost governor stays at `1,680+ MHz`.
 
 3. **C3 — Async CPU/GPU intra-layer overlap + zero-syscall pinned sync (`ggml_backend_sched`):**
    - [`phase1-cuda-graphs-summary.txt`](../bench/qwen4-speed/raw/phase1-cuda-graphs-summary.txt) shows 78 strictly sequential splits per token (`GPU → CPU → GPU` 38–40×).
@@ -553,10 +553,10 @@ Hardware-specific findings and custom-software opportunities for running Qwen4-3
 4. **C4 — Prefill architecture redesign for PCIe Gen3 x8 (6.5 GB/s):**
    - **C4a (Double-buffered async H2D upload):** Dedicate 2 VRAM staging slots (`2 × 416 = 832 MiB`) + a separate CUDA copy stream so layer $L+1$ DMA overlaps with layer $L$ GPU compute. Combined with C1 clock unlock, drops 16K prefill from 27.6 s → ~12–13 s (~1,250–1,350 tok/s) and a 3.5K tool result from 7.0 s → ~3.2–3.8 s.
    - **C4b (Layer-first micro-chunked prefill for prompts ≥ 8K):** Process 4 × 4,096-token micro-chunks (= 16K macro-batch) in chronological order (`chunk 0 → 1 → 2 → 3`) through layer $L$ before advancing to layer $L+1$, holding `[16384, 8192]` 4-branch residuals in 256 MiB FP16 (or 512 MiB FP32 for exact parity) VRAM. Uploads each layer's 416 MiB of experts once per 16K tokens instead of 4×, cutting 32K PCIe upload volume 4× (21.5 s → 5.4 s) and targeting **1,500–2,000+ tok/s** cold prefill.
-   - **C4c (Short Pi turns, 32–160 tokens):** Tune `GGML_OP_OFFLOAD_MIN_BATCH` (see A5) to eliminate the 2.68 s full-expert PCIe upload stall on short turns.
+   - **C4c (Short Pi turns, 32–160 tokens — landed in Stage 2):** `GGML_OP_OFFLOAD_MIN_BATCH=192` is now the `qwen4` default in [`scripts/run-qwen.sh`](../scripts/run-qwen.sh) (2.39× faster `pp32`, 1.77× faster `pp64`, 1.20× faster `pp128`; see A5).
 
-5. **C5 — Reclaim ~2.2 GiB VRAM on 8 GB card + SM75 precision cleanup:**
-   - Combine the 64K Pi default (−1,124 MiB vs 128K, A4) with **sharing the CUDA compute scratch buffer between target and MTP contexts** (−700 to −1,076 MiB, since they never execute GPU graphs simultaneously). That fits `-ub 4096` + MTP + C4a staging + GPU `blk.40` experts (528 MiB) or 2–3 main expert layers (`416 MiB` each) inside the daytime VRAM budget.
+5. **C5 — Reclaim ~2.2 GiB VRAM on 8 GB card + SM75 precision cleanup (#2 Stage 3 priority):**
+   - The 64K Pi default (−1,124 MiB vs 128K, A4) landed in Stage 2; P3 measured **`+1,338 MiB`** for MTP1's separate CUDA compute buffer at `-ub 4096` (`5,625` vs `4,287 MiB`). **Sharing the CUDA compute scratch buffer between target and MTP contexts** (since they never execute GPU graphs simultaneously) reclaims **~1.34 GiB VRAM**, enough to fit `-ub 4096` + MTP + C4a staging + GPU `blk.40` experts (528 MiB) or 2–3 main expert layers (`416 MiB` each) inside the daytime VRAM budget.
    - Probe load-time BF16 → FP16 conversion for the 67.5 MiB of `ple`/`indexer` weights to unlock SM75 FP16 Tensor Cores (guarded by [`kl_check.sh`](../bench/qwen4-speed/kl_check.sh)); verify zero per-token CUDA graph resets on the 30 DeltaNet layers on `up1213`.
 
 6. **C6 — Pi-tailored speculative decoding (hybrid `ngram-mod` + MTP depth 1):**
@@ -604,13 +604,13 @@ Run these in order before committing to custom C++/CUDA patches. Every requireme
      - clean multimodal execution with MTP enabled (no crash or OOM).
   3. Probe `reasoning_effort=low` vs `high` on [`pibench.md`](pibench.md) (pass rate, hidden tests, median wall time, output tokens) to check whether mapping Pi's default `medium` to `low` in [`config/pi-provider.json`](../config/pi-provider.json) gives an immediate wall-clock win without quality loss.
 
-#### Diagnostic probe results (2026-12-13, non-root; Chrome closed: 28.5 GiB RAM / 7.1 GiB VRAM free)
+#### Diagnostic probe results (2026-12-13; Chrome closed: 28.5 GiB RAM / 7.1 GiB VRAM free)
 
-All non-root probes ran on `../llama.cpp-qwen4-laptop` (`e91b23f4a`, upstream `b344b48b1` + loader probe). Root-only steps (`root_readonly.sh`, `smbios-thermal-ctl`, `nvidia-smi -lgc`, CPU `max_perf_pct=75`, `sudo perf stat`) remain queued (`peekexec` timed out while user was away).
+Non-root probes ran on `../llama.cpp-qwen4-laptop` (`e91b23f4a`, upstream `b344b48b1` + loader probe); the follow-up root probes (`root_readonly.sh` and `probe_root_p1b_p2.sh`) ran on pure upstream `b344b48b1` (`root-readonly-20261213.txt` and `root-p1b-p2-20261213.txt` below).
 
 - **P1a (non-root) — The RTX 2070 Max-Q CAN boost to 1,605–1,815 MHz right now (zero root, zero driver change):**
   - Tiny FP16 CUDA GEMM (`4096^3`, <200 MiB VRAM): boosted immediately to `1,260–1,800 MHz` at `77 W` (`P0`, `18.7 TFLOPS`). Bursty 0.5 ms GPU / 0.5 ms sleep (40% util) held `1,605 MHz` (`63.5 W`); steady GPU + 6-core 100% CPU burn still held `1,215–1,290 MHz` (`77–78 W`).
-  - `llama-bench` (`NCMOE 40`, no MTP, `-t 6`): GPU boosted to **`1,575–1,800 MHz`** (`60–72 W`, `P0`, util `39–40%`), jumping decode to **`29.59 ± 0.34 tok/s`** (vs `24.62 tok/s` at `885 MHz` with `NCMOE 38` last night!). Over consecutive warm runs without cool-down, median SM clock drifted from `1,755 → 1,305–1,365 MHz` (GPU `75–80 °C`), confirming shared-heatpipe soak — why P1b's CPU `max_perf_pct=75` root check still matters. Why all 27 runs on 2026-12-12 stayed clamped at `885 MHz` (same boot, no reboot since Dec 12 08:23) remains to be verified with `root_readonly.sh`.
+  - `llama-bench` (`NCMOE 40`, no MTP, `-t 6`): GPU boosted to **`1,575–1,800 MHz`** (`60–72 W`, `P0`, util `39–40%`), jumping decode to **`29.59 ± 0.34 tok/s`** (vs `24.62 tok/s` at `885 MHz` with `NCMOE 38` last night!). Over consecutive warm runs without cool-down, median SM clock drifted from `1,755 → 1,305–1,365 MHz` (GPU `75–80 °C`), confirming shared-heatpipe soak (resolved below by the P1b root probe, which also revealed the CPU-slowdown → GPU-split-gap downclock feedback loop).
 - **A5 / C4c — `GGML_OP_OFFLOAD_MIN_BATCH` short-turn crossover measured (`llama-bench`, `NCMOE 40`, `-t 6`, r=2):**
   - `pp32`: **841.8 → 351.7 ms (2.39× faster)**; `pp64`: **1,078.0 → 607.9 ms (1.77× faster)**; `pp128`: **1,295.2 → 1,075.3 ms (1.20× faster)**; `pp256`: GPU wins (`1,583.3` vs `2,008.8 ms`). **Optimal threshold ≈ `192` tokens** (zero-code env var in [`scripts/run-qwen.sh`](../scripts/run-qwen.sh)).
 - **A4 + P3 — Combined 64K + `-ub 4096` + MTP1 + `NCMOE 40` + `GGML_OP_OFFLOAD_MIN_BATCH=192` + `--mmproj` live 5-turn Pi simulation (`/v1/chat/completions`, `temp=1.0`, thinking ON `high` & `low` + image turn):**

@@ -330,5 +330,21 @@ same("qwen4-speed phase 5 timing: full runs (n, median, min, max), short runs (s
       (len(_short), statistics.median(_short), min(_short), max(_short)), _sus),
      ((5, 9.4, 8.8, 11.2), (9, 4.0, 2.5, 4.5), [10.4, 11.3]))
 
+# Stage 2 acceptance defaults & P1b+P2 root probe (docs/qwen4-laptop-speed.md)
+same("qwen4-speed stage 2: prose, 16K decode/prefill, 32K prefill/tool s, 48K t1/t2 decode & tool s",
+     (qs_median("stage2-default", "prose_decode")[0],
+      qs_median("stage2-default", "ctx16k_decode")[0], qs_median("stage2-default", "ctx16k_prefill")[0],
+      qs_median("stage2-default", "a32k_t1_prefill")[0], qs_median("stage2-default", "a32k_t2_ttft_s")[0],
+      qs_median("stage2-default", "a48k_t1_decode")[0], qs_median("stage2-default", "a48k_t2_decode")[0],
+      qs_median("stage2-default", "a48k_t2_ttft_s")[0]),
+     (28.21, 29.98, 694.09, 680.4, 6.01, 30.96, 30.17, 6.0))
+_rp = open(os.path.join(QS, "raw/root-p1b-p2-20261213.txt")).read()
+_rp_ts = [round(json.loads(ln)["avg_ts"], 2) for ln in _rp.splitlines() if ln.startswith("{")]
+same("qwen4-speed root P1b+P2: IPC, dTLB miss %, tg256 tok/s (Balanced 100 / Perf 100 / Perf 75)",
+     (float(re.search(r"([\d.]+)\s+insn per cycle", _rp).group(1)),
+      float(re.search(r"([\d.]+)%\s+of all dTLB cache accesses", _rp).group(1)),
+      tuple(_rp_ts)),
+     (1.11, 0.09, (30.18, 30.15, 25.33)))
+
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))
