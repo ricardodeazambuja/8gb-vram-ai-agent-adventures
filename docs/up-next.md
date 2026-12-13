@@ -208,6 +208,49 @@ model that almost fits, to get it fully on the GPU.
 
 ## Ideas to borrow
 
+### 🧩 Specialized models as LoRA adapters on one base: idea ([X post by @0xBurdete](https://x.com/0xBurdete/status/2131476810462355523), 2026-12-11, read 2026-12-12)
+
+**The claim:** an agent given one prompt fine-tuned a Qwen ~35B in about 30 minutes for about $46. On the
+task it was trained for, the result was "slightly better than Claude" and about 1,000 times cheaper per token.
+The post credits Igor Babuschkin (an xAI co-founder) and a YC video.
+
+**What checks out:** the only write-up found is [MindStudio's](https://www.mindstudio.ai/blog/fine-tuned-open-models-vs-frontier-apis/).
+There the task was writing fake YC startup descriptions, not coding, against Claude Opus 4.5. It doesn't name
+Babuschkin, the $100M ARR claim has no source, and the quoted X article can't be read (fxtwitter returns 404 for
+articles). Take it as one narrow task, but the point stands: a narrow, repeated job is where a small trained
+model can beat a big general one.
+
+**Tools it links** (ideas, and only pinned installs in their own mamba environment):
+[Unsloth](https://github.com/unslothai/unsloth), [TRL](https://github.com/huggingface/trl) (SFT, DPO, GRPO),
+[PEFT](https://github.com/huggingface/peft) (LoRA, QLoRA), [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory),
+[OpenPipe ART](https://github.com/openpipe/art) (GRPO for multi-step agents, same idea as the harness adapters
+below), and vLLM, Ollama, llama.cpp and Open WebUI for serving. Our runs so far use plain transformers
+(`bench/finetune/`).
+
+**Why LoRA fits here (disk):** a specialized model doesn't need a new GGUF. Our LFM3-VL adapter is 31 MB
+against a 2B base ([fine-tuning.md](fine-tuning.md#a-lora-as-an-adapter-file)). `llama-server` already loads
+several adapters on one base, with `--lora a.gguf --lora b.gguf --lora-init-without-apply`. Each request picks
+its own adapters and scales (`"lora": [{"id": 0, "scale": 1}]`), and `/lora-adapters` lists them. So one copy
+of the base plus a few tens of MB per specialty, chosen per request, with no restart.
+
+**What could be tried here:**
+1. **Training data from our own work.** pi sessions (`pi.jsonl`, `message_end` events only, see the
+   pi.jsonl duplicates note) and pibench runs give real tool-call trajectories. Keep the successful ones,
+   held out by task and not by turn, for SFT.
+2. **Small bases first, trained on this laptop:** LFM3-1.7B (the driver in the 57/60 vision setup) and
+   LFM2.5-VL. These fit 8 GB with LoRA or QLoRA. Examples: one adapter per tool set (pi coding, glance, grid
+   robot), or per output format.
+3. **The big bases can't be trained here.** QLoRA on Qwen4-35B-A3B needs far more than 8 GB of VRAM, so it
+   would mean renting a GPU, which is your call (it sends our data out). Serving the result would still be
+   local: a LoRA on the attention and shared weights of the base GGUF we already have. Check first that
+   `convert_lora_to_gguf.py` and llama.cpp handle a LoRA on `qwen4exp`, including the expert tensors if
+   any are trained.
+4. **Measure the claim, don't assume it:** each adapter against the plain base and against the base with a
+   good prompt (the prompt beat 1000 steps of training on the SDXL styles), on held-out tasks, plus pibench to
+   catch side effects on everything else.
+5. **The "agent runs the fine-tune" part we already do.** What's worth copying is the pipeline: data export
+   → training → convert to GGUF → score → keep or drop, scripted so that one command rebuilds an adapter.
+
 ### 🧬 Evolution strategies instead of GRPO ([blog post](https://qiyaoliang.com/blog/es-vs-pg-long-horizon/), 2026-11-04)
 
 Liang et al. (Cognizant AI Lab) compare evolution strategies with policy gradient (GRPO) for agent training. ES adds
