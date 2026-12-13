@@ -121,7 +121,10 @@ give at most on this machine (from the phase 1 numbers, not from the source's), 
 Looked at and left out: [nvdriver](https://github.com/nvdriver/nvdriver) (MIT, read 2026-12-12), a Rust
 replacement for NVIDIA's kernel driver. Its speed gains come from memory overclocks on V100/P100/A100 HBM2
 and Pascal GDDR5X, nothing for a Turing laptop with GDDR6, and our decode is bound by CPU RAM, not VRAM.
-Swapping the kernel driver on the daily-use laptop would be a large risk for no gain. Its one useful feature
+It does run on our chip family: RTX 2060 desktops (TU106, like our `10de:1f10`) boot and pass CUDA parity
+checks against the stock driver (issues #436, #1157), and our display runs on the Intel iGPU. But Turing is
+marked 75% and "not fully validated", no mobile TU106 has been reported, and parity is all it promises
+there. A third-party kernel module on the daily-use laptop is too much risk for no speed gain. Its one useful feature
 here, profiling without root, the stock driver already has as a module option (phase 1, 1.4).
 
 ## Phase 4: cheap probes
