@@ -1,0 +1,186 @@
+# 🧭 Qwen4-35B-A3B on this laptop: investigation plan
+
+Started 2026-12-12. **Status: plan only, nothing run yet.**
+
+Projects like [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (RTX 3060 12 GB + 16 GB RAM) and
+[qwen4-vulkan-880m](https://github.com/enruben/qwen4-vulkan-880m) (Radeon 880M iGPU + 64 GB DDR5) tune
+llama.cpp for one machine and one model. The 880M repo reports 19 → 42–47 tok/s code decode in agentic
+sessions on the same model. This plan finds out what a build tuned for **this** laptop could gain, and in
+what order to do it. Its output is an **implementation plan**, written only after phases 0–4 below.
+
+Rules that hold for every phase: ideas only, no code or binaries from other repos
+([ideas-not-code]); every new GGUF goes through [security.md](security.md) before it loads; never load
+Qwen4 while a download runs (oomd); every number comes from a committed script plus committed raw output
+([reproduce.md](reproduce.md)).
+
+## The machine and the starting point
+
+| | |
+|---|---|
+| GPU | RTX 2070 Max-Q, 8 GB, SM75 (Turing: no FP8/FP4 hardware) |
+| CPU | i7-8750H, 6 cores / 12 threads |
+| RAM | 32 GB (type, channels and real bandwidth: phase 1) |
+| Model | `unsloth/Qwen4-35B-A3B-GGUF` UD-IQ4_XS, build `adventures-sync-2026-12-04` |
+| Today | 25.3 tok/s decode, 273 tok/s prefill at 16K, NCMOE 38, `-ub 1024`, q8_0 KV, 128K context ([model page](models/qwen4-35b-a3b.md#our-numbers)) |
+| Already tried | expert cache 1100 MiB: 25.5 tok/s, prefill 159; MTP depth 1: 24.7 tok/s (90% acceptance, but twice the expert reads) |
+
+Working hypothesis, to be tested and not assumed: decode is bound by the CPU reading routed experts from RAM.
+
+## What "better" means (fixed before measuring)
+
+Primary metrics, all from the phase 0 workloads:
+
+1. **Code decode** in an agentic session at 32K context (tok/s);
+2. **Time to first token after a ~3.5K-token tool result** at 32K context;
+3. **Prose decode** with a short prompt (tok/s, median);
+4. **Prefill** at 16K (tok/s).
+
+Guardrails that every change must respect:
+
+- Output quality: greedy output token-identical to the baseline on the fixed prompts, or, for a change that
+  can't be (other precision, other quant, k=4 routing), KL divergence on a fixed text no worse than a stated
+  bound, plus pibench ≥ 17/18;
+- RAM ≤ about 21 GB RSS, VRAM inside the daytime budget (~1.7 GB taken by the desktop);
+- 128K context still available (a smaller context may be offered as a separate profile).
+
+## Phase 0: measurement harness (before any change)
+
+Without a harness, the gains reported below can't be compared with ours.
+
+- **Workloads**, committed under `bench/qwen4-speed/workloads/`: short prose prompts; decode after a 16K prompt;
+  an agentic session like the 880M repo's (real source files as `read_file` results, ask for code, append a
+  ~3.5K tool result, ask again) at 32K and 48K; a pibench run.
+- **Protocol:** server restarted for each run, ABBA order for A/B pairs, ≥ 3 samples, median and spread.
+- **Thermals:** log CPU package temperature, CPU clock, GPU clock and temperature, and power source every
+  second during each run. Find out whether this laptop throttles (the 880M repo lost up to 40% to hot RAM)
+  and set a cool-down rule.
+- **Ledger:** one JSON line per run (git hash of both repos, build flags, server flags, workload, metrics,
+  thermals, time of day) in `bench/qwen4-speed/ledger.jsonl`.
+- **Exit:** the harness reproduces 25.3 ± noise tok/s decode and 273 ± noise prefill, and we know the
+  run-to-run noise. A change smaller than the noise counts as no change.
+
+## Phase 1: where the time goes
+
+Questions, each with the evidence that answers it:
+
+| # | Question | How |
+|---|---|---|
+| 1.1 | What RAM bandwidth does the CPU really get, and with how many threads? | memory bandwidth test (read-only, 1–12 threads); `dmidecode` for type and channels (needs peekexec) |
+| 1.2 | How many bytes are read from RAM per decoded token? | from the tensor table: 8 routed experts × 38 CPU layers × expert size, plus the n-gram rows from disk; script it like `bench/qwen4/gpu_size.py` |
+| 1.3 | What is the decode ceiling then? | 1.1 ÷ 1.2. If 25.3 tok/s is near it, only fewer bytes per token help (smaller quant, k=4, grouped verify). If far below, the CPU kernels or threading are leaving speed on the table |
+| 1.4 | How does one token's time split between CPU experts, GPU layers, transfers and sync? | `perf` on the CPU side, `nsys` on the GPU side, per-op timings from llama.cpp (`GGML_SCHED`/eval callback). GPU counters (`ncu`, CUPTI) need root today: the driver reports `RmProfilingAdminOnly: 1`. Either run `ncu` through peekexec, or set `NVreg_RestrictProfilingToAdminUsers=0` in a modprobe file (needs a module reload, so a reboot) |
+| 1.5 | Does the n-gram table read from disk (lazy mode) cost decode time? | page-cache hit rate and disk reads per token during decode |
+| 1.6 | Where does prefill time go at 16K and after a tool result? | same tools; expert weights copied over PCIe vs computed on the CPU, attention share, compute buffer size |
+| 1.7 | How do these change with heat over a 10-minute session? | phase 0 thermal log |
+
+**Exit:** a committed breakdown with a ceiling for decode and for prefill. This is what ranks the ideas in
+phase 3.
+
+## Phase 2: what is already upstream or already ours
+
+Several ideas from the two repos may already exist in a newer llama.cpp or in our fork. Before planning
+any patch:
+
+- List what the 2026-12-04 build already has: MTP (`--spec-type draft-mtp`), lazy mode, expert cache,
+  `--moe-cache-max-batch`, any draft probability threshold (`--draft-p-min` or similar), sparse attention
+  in prefill, op fusions for Gated DeltaNet and hyper-connections.
+- Check upstream since `df636cd87` for the same, and for Turing-specific kernels.
+- Check upstream issue #33673 (MTP crash at draft depth ≥ 2): fixed or not.
+
+**Exit:** a table of ideas with "already have", "upstream since X", or "needs a patch".
+
+## Phase 3: the idea list
+
+Collect candidates from: the two repos above (read their docs and `optim/PLAN.md` / benchmark pages, ideas
+only); the entries already in [up-next.md](up-next.md) (k=4 routing with the "Watch Your Norms" rescale,
+UD-IQ3_XXS, Strata, Kintsugi-27B, llama-modchip, the inference-optimisation skill, looped middle layers,
+shorter thinking); and anything phase 1 points to.
+
+Starting list (to be checked, not trusted):
+
+| Idea | Source | Targets | Lossless? |
+|---|---|---|---|
+| Fewer expert bytes: UD-IQ3_XXS (14.4 vs 17.7 GB of experts) | Unsloth | decode | no: quality check |
+| k=4 routing with the Eq. 4 rescale | arXiv 2612.13386 | decode | no: quality check |
+| Draft rule: 1 token, then more only while p ≥ 0.35 | 880M | decode | yes |
+| Better draft head (self-distilled CodeMTP) | 880M, via beanscrack | decode on code | yes (draft only) |
+| Unsloth's standalone MTP heads (Q4_K–Q8_0, 1.6–2.0 GB) and DFlash drafters (Q4_K_M 0.24 GB, Q8_0 0.43 GB), in `MTP/` of the same repo | Unsloth | decode | yes (draft only) |
+| 64K-token draft vocabulary (d2t) | 880M | draft cost | yes |
+| Verify batch grouped by expert: each expert read once | 880M | decode with a draft | yes |
+| KV cache in RAM, VRAM freed for experts | Betelgeuse | decode, context | yes if the precision stays |
+| Expert cache sizing and policy | Betelgeuse | decode | yes |
+| Sparse attention in prefill past 8K; 2048-token batches | 880M | prefill, TTFT | check |
+| CPU-side: thread count and pinning, huge pages, NUMA-free layout | phase 1 | decode | yes |
+
+For each idea the phase writes down: the mechanism, which phase 1 bottleneck it attacks, the gain it could
+give at most on this machine (from the phase 1 numbers, not from the source's), whether it needs a new GGUF
+(security), a kernel, or only flags, and the risk.
+
+**Exit:** the table filled in and ranked by "most gain at most for least work".
+
+Looked at and left out: [nvdriver](https://github.com/nvdriver/nvdriver) (MIT, read 2026-12-12), a Rust
+replacement for NVIDIA's kernel driver. Its speed gains come from memory overclocks on V100/P100/A100 HBM2
+and Pascal GDDR5X, nothing for a Turing laptop with GDDR6, and our decode is bound by CPU RAM, not VRAM.
+Swapping the kernel driver on the daily-use laptop would be a large risk for no gain. Its one useful feature
+here, profiling without root, the stock driver already has as a module option (phase 1, 1.4).
+
+## Phase 4: cheap probes
+
+One probe per top idea, each a flag change or a small throwaway hack on a scratch branch, measured with the
+phase 0 harness. They test whether the mechanism works here, not how well a finished version would run.
+Examples:
+
+- **Grouped verify:** decode with MTP depth 1, counting distinct experts per verify batch. The gain at most is
+  set by how often the 2 tokens share experts.
+- **Draft rule:** MTP depth 2 with a probability cutoff, if the build has one (only after #33673 is resolved).
+- **Expert bytes:** decode with `expert_used_count` overridden to 4, tool-less (Next item 1 in up-next).
+- **Threads:** decode at 4, 6, 8, 12 threads, pinned and not.
+- **KV in RAM:** decode and prefill with KV on the CPU, using the freed VRAM for more GPU layers.
+
+Probes that need a new GGUF (UD-IQ3_XXS, the CodeMTP head) wait for its pin and audit.
+
+**Exit:** each probe gives "works here, measured +X%", "no gain", or "can't tell, because …".
+
+## Phase 5: the implementation plan
+
+Written from phases 1–4: the ideas that survived, in order, each with its patch scope (fork branch, files),
+the expected gain, the acceptance test (phase 0 metrics + guardrails), and how it lands (`patches/`, model
+page, launcher defaults). Then the user decides what to build.
+
+## Disk budget (guidance)
+
+Estimated 2026-12-12. Free then: 95 GB of 916 GB on the data disk (`backup`, repo and `models/`, 90% used),
+93 GB on the system disk (`/`, where the scratchpad lives).
+
+| Item | GB | Kept? |
+|---|---:|---|
+| UD-IQ3_XXS shard 1 | 17.2 | yes |
+| CodeMTP head: BF16 download + our Q8_0 | 5.8 | delete the BF16 after converting → 2.0 |
+| Unsloth MTP Q8_0 + DFlash Q8_0 (optional) | 2.4 | yes |
+| 1–2 extra llama.cpp worktrees for patches | ~5 | while working |
+| `nsys` / `perf` traces | ~10 | scratch |
+| Reference logits for KL divergence (20 × 2048 tokens, 248K vocabulary) | ~20 | scratch |
+| Ledger, logs, raw output | ~1 | committed |
+| **Peak** | **~62** | **~27 long-term** |
+
+How to keep it there:
+
+- **Don't download shard 2 of UD-IQ3_XXS.** It is the same file as UD-IQ4_XS's shard 2 (the n-gram table,
+  same sha256 `419b9385…`, 11.5 GB): hard-link it.
+- **Don't download `beanscrack/Qwen4-35B-A3B-NVFP4-GGUF`'s 44.7 GB model.** The CodeMTP head is a separate
+  3.8 GB BF16 file in the same repo.
+- **Put traces and KL logits on the system disk** (scratchpad), so the data disk stays near 92%. Summarize
+  them with a script and delete them; commit only the summaries.
+- **The KL logits scale with the token count:** 8K tokens is ~4 GB. The ~20 GB figure is our estimate of
+  `llama-perplexity`'s file (2 bytes × vocabulary per token); check it on the first run.
+- **Stop at ~30 GB free on the data disk.** If space runs short, retired models in `models/` (see the
+  [graveyard](graveyard.md)) go first, after the user agrees.
+
+## Questions for the user
+
+- Is a separate "fast, 32K context" profile acceptable next to the 128K default, if KV or buffers are the
+  limit?
+- Are lossy changes (k=4, smaller quant) in scope, or only lossless ones?
+- Do runs happen at night (more VRAM free) or must everything fit the daytime budget?
+
+[ideas-not-code]: up-next.md#ideas-to-borrow
