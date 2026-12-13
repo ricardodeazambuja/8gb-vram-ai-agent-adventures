@@ -305,5 +305,16 @@ same("qwen4-speed phase 4: other MTP heads, prose / 32K code / turn 2 decode",
      {t: _q4(t, ("prose_decode", "a32k_t1_decode", "a32k_t2_decode")) for t in ("u-mtp1-unsloth-q8", "u-mtp1-codemtp-bf16")},
      {"u-mtp1-unsloth-q8": (23.58, 26.14, 26.18), "u-mtp1-codemtp-bf16": (22.45, 25.7, 23.42)})
 
+same("qwen4-speed phase 4: KL u-iq3 (PPL ratio, mean KLD, 99% KLD, same top %)", qs_kl("u-iq3"), (0.9018, 0.1819, 2.141, 88.0))
+same("qwen4-speed phase 4: IQ3_XXS, DFlash, no mmap: prose / 32K code decode, 32K prefill, tool s",
+     {t: _q4(t, ("prose_decode", "a32k_t1_decode", "a32k_t1_prefill", "a32k_t2_ttft_s"))
+      for t in ("u-iq3", "u-iq3-nc36", "u-dflash4", "u-dflash8", "u-nommap")},
+     {"u-iq3": (19.26, 17.94, 307.95, 13.1), "u-iq3-nc36": (19.84, 18.97, 322.89, 12.52),
+      "u-dflash4": (17.9, 20.08, _q4("u-dflash4", ("a32k_t1_prefill",))[0], 15.05),
+      "u-dflash8": (12.7, 13.44, _q4("u-dflash8", ("a32k_t1_prefill",))[0], 14.23), "u-nommap": (24.33, 21.8, 286.83, 14.0)})
+_mm = {re.search(r"type_a=(\w+)", ln).group(1): float(re.search(r"([\d.]+) us/run", ln).group(1))
+       for ln in open(os.path.join(QS, "raw/mmid-cpu-perf.txt")) if ln.startswith(" MUL_MAT_ID")}
+same("qwen4-speed phase 4: CPU MUL_MAT_ID us, iq4_xs / q4_0 / q4_K", (_mm["iq4_xs"], _mm["q4_0"], _mm["q4_K"]), (149.38, 152.94, 114.66))
+
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

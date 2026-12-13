@@ -1,0 +1,65 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 16.11,
+    "prompt_n": 42,
+    "prompt_ms": 1859.001,
+    "prefill_tps": 22.592779670371343,
+    "gen_n": 256,
+    "decode_tps": 17.89849489801648,
+    "draft_n": 495,
+    "draft_accepted": 131,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\n\n## The Big Idea First\n\nImagine you're riding your bike and hit a steep hill. Your legs feel like jelly. Now imagine you could somehow make your legs feel like they're working on flat ground, even though you're climbing a wall. That's essentially what gears do \u2014 they change the **relationship between how fast you spin the pedals and how fast the wheel turns**, so you can trade speed for force (or force for speed).\n\n---\n\n## The Building Blocks\n\n### The Cassette (Rear Gears)\nOn the back wheel, you'll notice a cluster of sprockets (toothed circular discs) of different sizes stacked together. This is called the **cassette** (or freewheel on older bikes). A typical modern cassette might have 10, 11, or 12 sprockets, ranging from a small one with maybe 11 teeth to a big one with 50+ teeth.\n\n- **Small sprocket** = harder to turn, but the wheel spins more times per pedal stroke \u2192 good for **speed on flat ground or downhill**.\n- **Big sprocket** = easier to turn, but the wheel"
+   },
+   {
+    "wall_s": 19.15,
+    "prompt_n": 43,
+    "prompt_ms": 1170.404,
+    "prefill_tps": 36.73945065122812,
+    "gen_n": 256,
+    "decode_tps": 14.214610177694333,
+    "draft_n": 622,
+    "draft_accepted": 98,
+    "text": "# The Glass Epistle\n\nThe bottle arrived on a Tuesday, though he would not have known it was Tuesday except that the logbook said so, and the logbook was the only calendar he trusted.\n\nElias Craik had been keeper of the Ardnamurchan light for eleven years, and in that time he had found exactly one other thing the sea had sent him: a left shoe, size eleven, no mate. The bottle was different. The bottle was *addressed*.\n\nHe saw it first from the gallery rail, a pale green shape caught in the shingle shelf below the cliff face, half-buried in eelgrass and crushed whelk shells. The tide was going out. He noted the time\u201414:20\u2014and went down the iron stair with his hands already cold, though it was only September.\n\nThe bottle was old glass, hand-blown, the green so deep it was nearly black. A cork sealed the neck, and around the cork a wax dip, the color of old blood. He turned it in his fingers and felt the message inside shift against the glass like a sleeping animal.\n\n---\n\nHe brought it up to the lamp room and set it on the workbench beside his cold tea."
+   },
+   {
+    "wall_s": 14.57,
+    "prompt_n": 38,
+    "prompt_ms": 1122.069,
+    "prefill_tps": 33.866010022556544,
+    "gen_n": 256,
+    "decode_tps": 19.019080836911158,
+    "draft_n": 463,
+    "draft_accepted": 138,
+    "text": "# The Water Cycle: Step by Step\n\n## The Core Steps\n\n**1. Evaporation**\nHeat from the sun transforms liquid water from oceans, lakes, rivers, and soil into water vapor that rises into the atmosphere. Plants contribute through **transpiration**, releasing vapor from their leaves. Together, these processes are called *evapotranspiration*.\n\n**2. Condensation**\nAs water vapor rises, it cools and changes back into tiny liquid droplets. These droplets cluster around particles like dust or smoke, forming clouds.\n\n**3. Precipitation**\nWhen cloud droplets combine and grow heavy enough, they fall to Earth as rain, snow, sleet, or hail, depending on atmospheric temperature.\n\n**4. Collection and Runoff**\nWater flows across the land as surface runoff into streams, rivers, and eventually oceans. Some soaks into the ground as **groundwater**, replenishing aquifers. Some evaporates directly from soil or surfaces.\n\n---\n\n## The Cycle in Three Climates\n\n### \ud83c\udf34 Tropical Rainforest (e.g., the Amazon Basin)\nEvaporation is relentless here. The Amazon alone releases roughly **20 billion tonnes of water vapor** into the atmosphere daily through transpiration."
+   }
+  ]
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 139.44,
+   "prompt_n": 31992,
+   "prompt_ms": 113925.728,
+   "prefill_tps": 280.81453207830276,
+   "gen_n": 512,
+   "decode_tps": 20.07661329928298,
+   "draft_n": 803,
+   "draft_accepted": 310,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-batch.cpp` and `src/llama-kv-cache.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-batch.h\"\n#include <vector>\n#include <algorithm>\n#include <limits>\n\nstruct llama_batch_stats {\n    std::vector<int32_t> n_tokens_per_seq; // Count of tokens per sequence ID\n    int32_t n_logits;                      // Total tokens requesting logits\n    std::vector<llama_pos> min_pos;        // Minimum position per sequence ID\n    std::vector<llama_pos> max_pos;        // Maximum position per sequence ID\n};\n\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch, int32_t n_seq_max) {\n    llama_batch_stats stats;\n    \n    // Initialize vectors with size n_seq_max\n    stats.n_tokens_per_seq.assign(n_seq_max, 0);\n    stats.min_pos.assign(n_seq_max, std::numeric_limits<llama_pos>::max());\n    stats.max_pos.assign(n_seq_max, std::numeric_limits<llama_pos>::min());\n    stats.n_logits = 0;\n\n    if (batch.n_tokens <= 0) {\n        return stats;\n    }\n\n    // Iterate over all tokens in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Count logits requests\n        // In llama_batch, 'logits' is an int8_t array where non-zero indicates a request\n        if (batch.logits && batch.logits[i] != 0) {\n            stats.n_logits++;\n        }\n\n        // 2. Process sequence assignments\n        // Each token can belong to multiple sequences (defined by n_seq_id and seq_id)\n        const int32_t n_sid = batch.n_seq_id[i];\n        const llama_seq_id * sids = batch.seq_id[i];\n        const llama_pos pos = batch.pos[i];\n\n        for (int32_t s = 0; s < n_sid; ++s) {\n            const llama_seq_id sid = sids[s];\n\n            // Bounds check to prevent overflow if batch contains invalid IDs\n            if (sid >= 0 && sid < n_seq_max) {\n                stats.n_tokens_per_seq[sid]++;\n                \n"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 44.95,
+   "prompt_n": 4010,
+   "prompt_ms": 15045.498,
+   "prefill_tps": 266.52490997639296,
+   "gen_n": 512,
+   "decode_tps": 17.096321881920286,
+   "draft_n": 943,
+   "draft_accepted": 275,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify and free sequences that were never used.\n * \n * This function iterates through all allocated cells in the recurrent memory. It identifies\n * cells that are effectively \"empty\" (no position assigned) or contain sequence IDs that\n * are outside the valid range [0, n_seq_max). It then clears these invalid sequence IDs\n * and updates the memory usage statistics.\n * \n * Note: This function specifically targets \"never used\" or invalid sequences to reclaim\n * potential logical space, though in the recurrent memory model, physical space is fixed\n * by the cell index.\n * \n * @param mem Pointer to the llama_memory_recurrent instance to clean.\n * @return The number of invalid sequence entries removed.\n */\nint32_t llama_memory_recurrent_clean_unused(llama_memory_recurrent * mem) {\n    if (!mem) {\n        return 0;\n    }\n\n    int32_t n_cleaned = 0;\n    \n    // Iterate over all cells in the recurrent memory\n    for (size_t i = 0; i < mem->size; ++i) {\n        auto & cell = mem->cells[i];\n\n        // Check if the cell has any sequence IDs assigned\n        if (!cell.seq_id.empty()) {\n            // Create a temporary set to hold valid sequence IDs\n            std::vector<llama_seq_id> valid_seq_ids;\n            \n            for (llama_seq_id sid : cell.seq_id) {\n                // A sequence is considered \"used\" if it is within the valid range.\n                // Sequences outside [0, n_seq_max) are considered invalid/never used.\n                if (sid >= 0 && sid < (llama_seq_id)mem->n_seq_max) {\n                    valid_seq_ids.push_back(sid);\n                } else {\n                    n_cleaned++;\n                }\n            }\n\n            // If we removed any invalid IDs, update the cell\n            if (valid_seq_ids.size() != cell.seq_id.size()) {\n                cell.seq_id = valid_seq_ids;\n\n                // If the cell"
+  }
+ ]
+}

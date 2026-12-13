@@ -1,6 +1,6 @@
 # 🧭 Qwen4-35B-A3B on this laptop: investigation plan
 
-Started 2026-12-12. **Status: phases 0–2 done; phase 3 and 4 in progress.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
+Started 2026-12-12. **Status: phases 0–4 done, phase 5 (the plan) written 2026-12-13; nothing of it built yet.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
 
 Projects like [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (RTX 3060 12 GB + 16 GB RAM) and
 [qwen4-vulkan-880m](https://github.com/enruben/qwen4-vulkan-880m) (Radeon 880M iGPU + 64 GB DDR5) tune
@@ -299,6 +299,7 @@ that sensitive to the order of the sums. That's the noise floor.
 | Upstream `b344b48b1` | 0.9987 ± 0.0046 | 0.0410 | 0.583 | 94.4% |
 | Upstream, 6 experts a token (k=6) | 1.119 ± 0.013 | 0.263 | 3.09 | 85.7% |
 | Upstream, 4 experts a token (k=4) | 1.436 ± 0.027 | 0.725 | 6.69 | 75.5% |
+| Upstream, UD-IQ3_XXS | 0.902 ± 0.009 | 0.182 | 2.14 | 88.0% |
 
 **1. Upstream build: works here.** Measured gains in phase 2, quality at the noise floor ([`raw/kl-up1213.txt`](../bench/qwen4-speed/raw/kl-up1213.txt),
 [`raw/kl-base-ub512.txt`](../bench/qwen4-speed/raw/kl-base-ub512.txt)).
@@ -382,6 +383,35 @@ head, so the main model is untouched; only the draft changes. Depth 1, one run e
 Neither accepts more than the built-in head, and both cost more. CodeMTP is an older tensor layout (separate
 `hc_*_down` and `hc_*_inject`, which the model still loads), so it needed the second probe commit.
 
+**7. UD-IQ3_XXS (lossy): slower.** Upstream build, one run each (tags `u-iq3`, `u-iq3-nc36`):
+
+| Config | Prose decode | Agentic 32K code | Prefill 32K | Tool result | Day VRAM |
+|---|---:|---:|---:|---:|---:|
+| UD-IQ4_XS, NCMOE 38 (upstream) | 24.15 tok/s | 22.84 | 280 | 14.35 s | 7.1–7.2 GB |
+| UD-IQ3_XXS, NCMOE 38 | 19.26 | 17.94 | 308 | 13.10 s | 6.9 GB |
+| UD-IQ3_XXS, NCMOE 36 | 19.84 | 18.97 | 323 | 12.52 s | 7.6 GB |
+
+Decode drops ~20% although each token reads ~19% fewer expert bytes: the IQ3_XXS dot product (a lookup grid per
+8 weights) costs more CPU time than the bytes it saves. Only prefill gains, from smaller uploads. Its mean KLD
+is 4.6× the noise floor (perplexity on this text even comes out lower, 0.90×, which a KLD that high doesn't make
+a better model). Out. What it shows: **the CPU experts are bound by the kernel's compute, not by RAM**, which
+fits phase 1 (they read at ~29 GB/s of 37.5 while running) and makes a faster CPU kernel worth a probe (below).
+
+**8. DFlash drafter: no gain.** Unsloth's DFlash drafter (`--spec-type draft-dflash -md …`, on the GPU), upstream,
+one run each (tags `u-dflash4`, `u-dflash8`): with blocks of 4 it is accepted 23% of the time on prose and 39% on
+code, decode 17.90 / 20.08 tok/s (−26% / −12% against upstream); blocks of 8 are worse (12.70 / 13.44). It also
+peaks at 7.3 GB at night, too much by day. Out.
+
+**9. The CPU expert kernel: a lead, not measured end to end.** `test-backend-ops perf` on the CPU, `MUL_MAT_ID`
+at batch 1 with 8 of 128 experts, 2048 → 768 (its Qwen3-30B-A3B case, the nearest to Qwen4's shapes; the weights fit
+in L3, so this is the kernel's compute alone, [`raw/mmid-cpu-perf.txt`](../bench/qwen4-speed/raw/mmid-cpu-perf.txt)):
+IQ4_XS 149 µs, Q4_0 153, Q6_K 149, **Q4_K 115** (−23%). Qwen4's gate and up experts are IQ4_XS and its down
+experts Q4_K. If gate/up were Q4_K, the phase 1 model gives ~2.7 ms of a 42.2 ms token, +7% at most, against 6%
+more bytes to read. Loading without mmap (`--load-mode none`, which lets the CPU tensors be repacked; tag
+`u-nommap`) changed nothing: prose 24.33, code 21.80 tok/s, tool result 14.0 s, all within noise of upstream.
+Testing the Q4_K idea needs a file with Q4_K gate/up experts (a Q4_K_M download, or a requantization from a
+higher-precision source; requantizing IQ4_XS would add its own error).
+
 ## Phase 5: the implementation plan
 
 Written from phases 1–4: the ideas that survived, in order, each with its patch scope (fork branch, files),
@@ -403,13 +433,14 @@ greedy text deterministic run to run.
 | 3 | **Optional long-prompt profile: `-ub 4096`, NCMOE 40, 64K context** (needs #1) | a `QWEN4_PROFILE=prefill` (or `CTX=65536` + flags) in the launcher; model page | prefill 2.1×, tool result 16.5 → 7.0 s, 6.0 GB by day; not measured with MTP | as #2 at 64K, with MTP on; check whether NCMOE 38 fits (≈1 GB spare) | yes |
 | 4 | **GPU clock**: the GPU runs at 885 MHz of 2,100 at half its power limit | root: Dell thermal mode (`smbios-thermal-ctl`) or `nvidia-smi -lgc`; probe first (batched in `root_readonly.sh`, waiting for the user) | estimate +12% at 1.25× clock, +23% at 1.5× (phase 1 model) | 10-minute `sustain` run: decode +6% or more, GPU ≤ 87 °C, no throttle | yes |
 | 5 | **d2t draft vocabulary for `qwen4exp`** (on top of #2) | port upstream's d2t (#29143, qwen35 only) to `qwen4exp`, build the d2t tensor from token counts | estimate +2–4%: the draft's 248K-row LM head is ~1 ms of a ~37 ms token | as #2, acceptance rate within 2 points of the full head | yes |
+| 6 | **Q4_K gate/up experts** instead of IQ4_XS: probe first | find or make a file with Q4_K `ffn_gate_exps`/`ffn_up_exps` (a pinned Q4_K_M download + audit, ~21 GB; disk permitting); then flags only | estimate ≤ +7% decode (CPU kernel 23% faster, 6% more bytes); VRAM by day must be rechecked | harness 2 runs vs `up1213`: decode +6% or more; guardrails, KL against the same reference | no (a different quantization) |
 
 **Measured and dropped in phase 4:** k=4 and k=6 experts (perplexity +44% / +12%); MTP depth 2, with or without
 p-min (prose −8%, code below depth 1); Unsloth's Q8_0 MTP head and CodeMTP (no better acceptance, slower);
-fewer threads for heat (no loss over 10 minutes to begin with); `-ub 4096` at 128K (decode −8–14%).
+fewer threads for heat (no loss over 10 minutes to begin with); `-ub 4096` at 128K (decode −8–14%); UD-IQ3_XXS
+(decode −20%, KLD 4.6× the floor); the DFlash drafter (decode −12% to −26%); loading without mmap (no change).
 **Dropped in phase 1:** expert cache, `--poll`, `--repack`, CUDA graphs on/off, more than 3–6 threads, the n-gram
-table. **Not worth building:** a repacked AVX2 IQ4_XS kernel (the CPU experts already read at ~78% of the
-bandwidth with 6 threads, so the ceiling is small).
+table.
 
 ## Disk budget (guidance)
 

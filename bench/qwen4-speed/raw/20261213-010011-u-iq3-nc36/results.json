@@ -1,0 +1,65 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 13.67,
+    "prompt_n": 42,
+    "prompt_ms": 1085.419,
+    "prefill_tps": 38.69473447581072,
+    "gen_n": 256,
+    "decode_tps": 20.256528679193302,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# How Bicycle Gears & Derailleurs Work\n\n## The Big Picture\n\nYour bike is basically a machine for moving a chain. The chain wraps around gears (called a **cassette** in the back and a **chainring** in the front) and connects your pedaling to your rear wheel. The whole point of gears is to let you change how *hard* or *easy* it is to turn those gears \u2014 which changes how fast or powerful your pedaling feels.\n\n---\n\n## The Parts\n\n### The Cassette (rear gears)\nThis is the cluster of sprockets (toothed cogs) stacked on your rear wheel's hub. A typical road bike might have 11 sprockets ranging from about 11 teeth (tiny) to 28\u201332 teeth (big). A mountain bike might have 10\u201312 sprockets with an even wider range.\n\n- **Small cog** = harder to pedal, but the wheel spins more times per pedal stroke \u2192 more speed, less force needed from the chain per rotation.\n- **Big cog** = easier to pedal, but the wheel spins fewer times per pedal stroke \u2192 more force multiplication, great for climbing.\n\n### The Chain"
+   },
+   {
+    "wall_s": 13.87,
+    "prompt_n": 43,
+    "prompt_ms": 989.858,
+    "prefill_tps": 43.44057430459722,
+    "gen_n": 256,
+    "decode_tps": 19.840815966394796,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# The Weight of Salt\n\nThe bottle came in on a Tuesday, though he wouldn't have known what day it was if the logbook hadn't told him. Tuesdays were supply days\u2014Maren brought bread and diesel and the occasional letter from the mainland, and on Tuesdays the mail boat's horn sounded like a woman clearing her throat before bad news. But this Tuesday the horn didn't sound. The sea was flat and pewter-colored, the kind of stillness that made the horizon disappear entirely, as though the world had been rolled up like a chart and stowed below.\n\nElias Groat noticed the bottle at half past six in the morning, during his first circuit of the rocks below the lighthouse. He almost stepped on it. It lay half-buried in a tide pool between two outcrops of black basalt, its neck crusted with barnacles, its glass the particular green of old sea glass\u2014except it wasn't old. He could tell by the smoothness of the finish around the lip, the way the light passed through it without the milky diffusion of years of salt erosion. This bottle had been in the water for weeks, not decades.\n\nHe picked it up and held it to the pale morning light."
+   },
+   {
+    "wall_s": 13.94,
+    "prompt_n": 38,
+    "prompt_ms": 950.104,
+    "prefill_tps": 39.9956215319586,
+    "gen_n": 256,
+    "decode_tps": 19.672038573241817,
+    "draft_n": null,
+    "draft_accepted": null,
+    "text": "# The Water Cycle: Step by Step\n\n## The Core Processes\n\n**1. Evaporation**\nThe sun heats water on Earth's surface \u2014 oceans, lakes, rivers, soil \u2014 and converts it into water vapor that rises into the atmosphere. Transpiration from plants contributes significantly as well, releasing moisture through their leaves.\n\n**2. Condensation**\nAs water vapor rises and cools, it changes back into tiny liquid droplets. These droplets cluster around particles like dust or salt, forming clouds.\n\n**3. Precipitation**\nWhen cloud droplets combine and grow heavy enough, they fall to Earth as rain, snow, sleet, or hail.\n\n**4. Collection & Runoff**\nWater flows across the land into rivers, lakes, and oceans, or seeps into the ground as groundwater. Some of it freezes in glaciers and ice caps, only to re-enter the cycle over time.\n\n---\n\n## The Cycle in Three Climates\n\n### \ud83c\udf34 Tropical Rainforest (e.g., the Amazon Basin)\n\nEvaporation here is relentless. The Amazon alone releases roughly 20 billion tonnes of water vapor into the atmosphere daily through both ocean-adjacent evaporation and transpiration from its canopy. That moisture"
+   }
+  ]
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 126.08,
+   "prompt_n": 31992,
+   "prompt_ms": 99080.19,
+   "prefill_tps": 322.88997427235455,
+   "gen_n": 512,
+   "decode_tps": 18.97133486990008,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "I'll add the function to `src/llama-batch.cpp` (it has access to `llama_batch`, `llama_seq_id`, `llama_pos`, and the standard headers already included). The function is self-contained: it only reads the public `llama_batch` fields, so it works with any batch produced by `llama_batch_allocr`, `llama_batch_init`, or `llama_batch_get_one`.\n\n```cpp\n//\n// llama_batch_stats\n//\n// Walks a llama_batch and collects per-sequence statistics:\n//   - the number of tokens assigned to each sequence id\n//   - the number of tokens that request logits (output)\n//   - the min and max position seen for each sequence id\n//\n// Notes:\n//   - a token can belong to several sequences (batch.seq_id[i][s] for\n//     s in [0, batch.n_seq_id[i])); it is counted once in each of its\n//     sequences.\n//   - positions are read from batch.pos[i]; for batches with M-RoPE\n//     (n_pos_per_embd > 1) only the first section is considered, which is\n//     the text position used for sequence bookkeeping.\n//   - sequences with no tokens are reported with count 0 and pos\n//     min = +1, max = -1 (an empty range).\n//   - the function does not modify the batch and assumes the batch is\n//     well-formed (n_seq_id[i] >= 0, seq_id[i] non-null when n_seq_id[i] > 0).\n//\n\nstruct llama_batch_stats {\n    // number of tokens assigned to each sequence id, indexed by seq id\n    std::vector<uint32_t> n_tokens_per_seq;\n\n    // number of tokens that request logits (batch.logits[i] != 0)\n    uint32_t n_outputs = 0;\n\n    // min / max position per sequence id; empty range is { +1, -1 }\n    std::vector<llama_pos> pos_min_per_seq;\n    std::vector<llama_pos> pos_max_per_seq;\n};\n\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch) {\n    llama_batch_stats stats;\n\n    const int32_t n_tokens = batch.n_tokens;\n\n    // size the per-sequence arrays to cover"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 14.2,
+   "prompt_n": 3497,
+   "prompt_ms": 12521.221,
+   "prefill_tps": 279.2858619778375,
+   "gen_n": 32,
+   "decode_tps": 18.640864503163836,
+   "draft_n": null,
+   "draft_accepted": null,
+   "text": "\n<function=read_file>\n<parameter=path>\nsrc/llama-memory-recurrent.h\n</parameter>\n</function>\n"
+  }
+ ]
+}

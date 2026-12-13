@@ -1,0 +1,65 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 21.44,
+    "prompt_n": 42,
+    "prompt_ms": 1358.141,
+    "prefill_tps": 30.924624173778717,
+    "gen_n": 256,
+    "decode_tps": 12.699933053921525,
+    "draft_n": 853,
+    "draft_accepted": 131,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\n\n## The Big Picture\n\nYour bike is basically a machine for turning your leg motion into wheel motion. Gears let you change **how much effort** it takes to turn the wheel, depending on what you need \u2014 sprinting on flat ground, or grinding up a steep hill.\n\n---\n\n## The Two Gear Systems\n\nA bike has gears in **two places**:\n\n### 1. The Chainrings (Front)\nThese are the toothed circles attached to the pedals. Most bikes have 2\u20133 chainrings of different sizes:\n- **Big ring** = more distance per pedal turn = harder to push, but faster on flat ground\n- **Small ring** = easier to push, better for climbing\n\n### 2. The Cassette/Freewheel (Rear)\nThis is the cluster of sprockets on the back wheel \u2014 often 7, 8, 10, 11, or even 12 sprockets stacked together:\n- **Big sprocket** = easier pedaling = great for steep hills\n- **Small sprocket** = harder pedaling = good for speed\n\nThe **chain** connects one front"
+   },
+   {
+    "wall_s": 26.96,
+    "prompt_n": 43,
+    "prompt_ms": 1154.922,
+    "prefill_tps": 37.23195159499949,
+    "gen_n": 256,
+    "decode_tps": 9.894488281123289,
+    "draft_n": 1082,
+    "draft_accepted": 99,
+    "text": "# The Glass Epistle\n\nThe bottle arrived on a Tuesday, though he would not have known it was Tuesday if the radio had not been working. The radio had not been working for eleven days. What he knew was that the sea had been the color of gunmetal and the tide had pulled back far enough to expose the black teeth of reef, and the bottle lay among them like something the ocean had swallowed and regretted.\n\nHe found it with his boot. Not deliberately\u2014his boot simply struck it, a hollow glass clink against the granite, and he looked down to see a bottle of deep green glass, the kind that once held wine or perhaps something stronger, sealed with a cork that had been waxed over and over until the wax had formed a pale collar around the neck like a ruff.\n\nHe picked it up. Held it to the light. The sea behind him threw a sheet of pewter against the lighthouse's base, and the spray reached even this height, so high up, but he was beyond the reach of spray now, and the bottle was dry.\n\nInside, rolled tight and secured with what appeared to be kitchen twine, was a page torn from a notebook. The paper had been preserved by the sealed air, though"
+   },
+   {
+    "wall_s": 19.87,
+    "prompt_n": 38,
+    "prompt_ms": 1120.75,
+    "prefill_tps": 33.905866607182695,
+    "gen_n": 256,
+    "decode_tps": 13.630334217933115,
+    "draft_n": 783,
+    "draft_accepted": 142,
+    "text": "# The Water Cycle: Step by Step\n\n## The Core Steps\n\n**1. Evaporation**\nHeat from the sun transforms liquid water from oceans, lakes, and rivers into water vapor that rises into the atmosphere. Plants contribute too \u2014 this combined plant process is called **transpiration**.\n\n**2. Condensation**\nAs water vapor rises and cools in the atmosphere, it changes back into tiny liquid droplets, clustering around dust particles to form **clouds**.\n\n**3. Precipitation**\nWhen water droplets in clouds grow heavy enough, they fall back to Earth as **rain, snow, sleet, or hail**.\n\n**4. Collection & Runoff**\nWater flows across the land into rivers, lakes, and oceans, or **soaks into the ground** to become groundwater. This water eventually makes its way back to the ocean, and the cycle repeats.\n\n---\n\n## Examples Across Three Climates\n\n### \ud83c\udf34 Tropical Climate (e.g., Amazon Rainforest)\n- **Evaporation** is intense \u2014 the Amazon alone releases roughly **20 billion tonnes of water vapor daily** through transpiration from its dense canopy.\n- Rapid heating creates towering cumulonimbus clouds.\n- **Precipitation"
+   }
+  ]
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 150.56,
+   "prompt_n": 31992,
+   "prompt_ms": 112470.297,
+   "prefill_tps": 284.44843530554556,
+   "gen_n": 512,
+   "decode_tps": 13.436916974867733,
+   "draft_n": 1490,
+   "draft_accepted": 297,
+   "text": "Here is the implementation based on the data structures and patterns observed in `llama-batch.cpp` and `llama-kv-cache.cpp`.\n\n### C++ Implementation\n\nThis function iterates through the `llama_batch`, utilizing the `seq_id` and `n_seq_id` arrays to map tokens to sequences. It tracks the count, logits requests, and position boundaries (min/max) for each sequence.\n\n```cpp\n#include \"llama-batch.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <limits>\n#include <algorithm>\n\n// Structure to hold statistics for a single sequence\nstruct llama_seq_stats {\n    int32_t n_tokens = 0;\n    llama_pos pos_min = std::numeric_limits<llama_pos>::max();\n    llama_pos pos_max = std::numeric_limits<llama_pos>::min();\n};\n\n// Structure to hold the overall batch statistics\nstruct llama_batch_stats_result {\n    std::vector<llama_seq_stats> seq_stats;\n    int32_t n_logits_tokens = 0;\n};\n\n/**\n * Analyzes a llama_batch to compute per-sequence statistics and global logits count.\n * \n * @param batch The batch to analyze.\n * @return llama_batch_stats_result containing per-sequence stats and total logits count.\n */\nllama_batch_stats_result llama_batch_stats(const llama_batch & batch) {\n    llama_batch_stats_result result;\n    \n    // We only care about sequences that actually appear in the batch.\n    // We can use a map or a vector indexed by seq_id. \n    // Since seq_ids are typically small integers (0 to n_seq_max), a vector is efficient.\n    // However, to be safe against sparse IDs, we can check bounds or use a map.\n    // Given LLAMA_MAX_SEQ is usually defined, we can use a vector if we know the max ID,\n    // but iterating the batch is safer.\n    \n    // First pass: determine which sequences are present to size the result vector if needed,\n    // or just use a map if we want to return only active sequences.\n    // For this implementation, we will use a std::map to store stats for active sequences only.\n    std::map<llama_seq_id, llama_seq_stats> active_seqs;\n\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 54.36,
+   "prompt_n": 3497,
+   "prompt_ms": 14233.697,
+   "prefill_tps": 245.68458918297895,
+   "gen_n": 512,
+   "decode_tps": 12.739008796921278,
+   "draft_n": 1536,
+   "draft_accepted": 289,
+   "text": "Here is the implementation based on the `llama_memory_recurrent` structure found in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\nThis function iterates through the internal `cells` array of the recurrent memory. It identifies cells that are marked as used (`pos >= 0`) but have an empty set of associated sequence IDs. These represent \"orphaned\" state slots (e.g., from a sequence that was removed but whose state slot wasn't properly reclaimed). The helper clears these slots and updates the `used` counter.\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify and free \"orphaned\" slots.\n * \n * An orphaned slot is defined as a cell that is currently occupied (pos >= 0) \n * but has no active sequences associated with it (seq_id set is empty). \n * This can happen if a sequence is removed from the memory but the underlying \n * state cell is not immediately cleared or reused.\n * \n * This function performs the following actions for each orphaned cell:\n * 1. Resets the cell position to -1 (marking it as empty).\n * 2. Clears any remaining metadata (src, tail, rs_max, etc.).\n * 3. Decrements the global 'used' counter.\n * \n * Note: This function assumes single-threaded access or that external \n * synchronization is in place, as it modifies internal state directly.\n * \n * @param mem The recurrent memory instance to clean.\n * @return The number of orphaned cells that were freed.\n */\nint32_t llama_memory_recurrent_clean_orphans(llama_memory_recurrent & mem) {\n    int32_t n_freed = 0;\n\n    // Iterate over all allocated cells in the memory\n    for (uint32_t i = 0; i < mem.size; ++i) {\n        auto & cell = mem.cells[i];\n\n        // Check if the cell is occupied but has no sequences\n        // 'pos >= 0' indicates the cell holds state data.\n        // 'seq_id.empty()' indicates no logical sequence owns this state.\n        if (cell.pos >= 0 && cell.seq_id.empty()) {\n            // Reset the cell to its empty state\n           "
+  }
+ ]
+}
