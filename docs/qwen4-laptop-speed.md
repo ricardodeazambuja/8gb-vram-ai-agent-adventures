@@ -447,6 +447,39 @@ fewer threads for heat (no loss over 10 minutes to begin with); `-ub 4096` at 12
 **Dropped in phase 1:** expert cache, `--poll`, `--repack`, CUDA graphs on/off, more than 3–6 threads, the n-gram
 table.
 
+### How long each item takes (estimate, 2026-12-13)
+
+Two kinds of numbers here. **[measured]** comes from this investigation's own record: the `time` field of
+[`ledger.jsonl`](../bench/qwen4-speed/ledger.jsonl) (start to start of consecutive runs, so it includes the short
+look at each result) and the commit times. **[judgment]** is my guess: nothing in the record times that step.
+
+What the record shows, and it applies to every item:
+
+- A harness run with all four workloads (`prose,ctx16k,agentic32k,agentic48k`): median 9.4 min, 8.8–11.2 min
+  over 5 runs (`base`, `up1213`). **[measured]**
+- A run with two workloads: median 4.0 min, 2.5–4.5 min over 9 runs. **[measured]**
+- A 10-minute `sustain` run: 10.4 and 11.3 min. **[measured]**
+- The loader probe (two small commits in `src/llama-model-loader.cpp`, one failed load, one rebuild): 26 min
+  from the end of the previous run to the working run. **[measured]**
+- The whole investigation, from the plan commit to phase 5: 4.4 h; phase 4 alone (21 runs): 2.6 h. **[measured]**
+- These are times when the work ran without waiting for anyone. Root steps wait for the user: the
+  peekexec request for `root_readonly.sh` timed out twice overnight. **[measured]**
+- Not in the record: the KL check, the pibench 18-task run, the vision OCR check, the 120K fill run, the
+  upstream build (its time is mixed into a 32.6 min gap with other work) and download speeds. Every estimate
+  that uses them is **[judgment]**.
+
+| # | Machine time | Basis | Work around it | Basis | Total |
+|---:|---|---|---|---|---|
+| 1 | 2 full harness runs ≈ 20 min | [measured] | the build exists; only the `QWEN4_LLAMA` default, the model page and `reproduce.md` change; guardrails (KL, pibench, OCR, 120K fill) 1–1.5 h | [judgment] | 1.5–2 h |
+| 2 | 2 full harness runs ≈ 20 min, a 120K fill run | runs [measured], fill [judgment] | the launcher's MTP switch is one `if` (`scripts/run-qwen.sh` lines 620–628) to open to `qwen4` plus the `-ot` flag; guardrails again | code size [measured], time [judgment] | 1–2 h; doing #1 and #2 together saves one guardrail pass |
+| 3 | 2 short runs ≈ 8 min, a 64K fill run | runs [measured] | one launcher profile, plus checking whether NCMOE 38 fits | [judgment] | ≤ 1 h |
+| 4 | 2 or more `sustain` runs ≈ 22 min | [measured] | two root steps, each waiting for the user's password | [judgment]: it depends entirely on when the user is there | 1 h with the user present; otherwise open-ended |
+| 5 | 2 full harness runs ≈ 20 min | [measured] | porting d2t (upstream #29143) to `qwen4exp` and building the d2t tensor: new llama.cpp code nobody here has read in detail. The loader probe (26 min) is the nearest measured change, and it was much smaller | [judgment], could be off by 2× or more | 0.5–2 days |
+| 6 | a ~21 GB download, the audit, 2 full harness runs ≈ 20 min, a KL check | runs [measured], the rest [judgment] | finding the file and pinning its revision and sha256 | [judgment] | ~half a day, plus the download |
+
+So items 1–3, which carry almost all of the measured gain, take about half a day. That total is
+**[judgment]**, built on the measured run times above.
+
 ## Disk budget (guidance)
 
 Estimated 2026-12-12. Free then: 95 GB of 916 GB on the data disk (`backup`, repo and `models/`, 90% used),

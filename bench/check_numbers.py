@@ -5,6 +5,7 @@ Needs no GPU, no models and nothing git-ignored, so it works on a clean clone. A
 result files can be compared the same way, remembering that sampled runs differ a little.
 Usage: python3 bench/check_numbers.py
 """
+import datetime as _dt
 import csv
 import json
 import math
@@ -315,6 +316,19 @@ same("qwen4-speed phase 4: IQ3_XXS, DFlash, no mmap: prose / 32K code decode, 32
 _mm = {re.search(r"type_a=(\w+)", ln).group(1): float(re.search(r"([\d.]+) us/run", ln).group(1))
        for ln in open(os.path.join(QS, "raw/mmid-cpu-perf.txt")) if ln.startswith(" MUL_MAT_ID")}
 same("qwen4-speed phase 4: CPU MUL_MAT_ID us, iq4_xs / q4_0 / q4_K", (_mm["iq4_xs"], _mm["q4_0"], _mm["q4_K"]), (149.38, 152.94, 114.66))
+
+# phase 5 timing: minutes from the previous ledger run's start to this one's (docs "How long each item takes")
+_all = [json.loads(_l) for _l in open(os.path.join(QS, "ledger.jsonl"))]
+_gap = {_b["run_id"]: round((_dt.datetime.fromisoformat(_b["time"]) - _dt.datetime.fromisoformat(_a["time"])).total_seconds() / 60, 1)
+        for _a, _b in zip(_all, _all[1:])}
+_full = [_gap[_d["run_id"]] for _d in _all if _d["tag"] in ("base", "up1213") and _gap.get(_d["run_id"], 99) < 20]
+_short = [_gap[_d["run_id"]] for _d in _all if _d["workloads"].count(",") == 1 and _d["tag"] != "u-ub2048"
+          and _d["time"] < "2026-12-13T00:10"]
+_sus = [_gap[_d["run_id"]] for _d in _all if _d["tag"].startswith("u-sustain")]
+same("qwen4-speed phase 5 timing: full runs (n, median, min, max), short runs (same), sustain runs",
+     ((len(_full), statistics.median(_full), min(_full), max(_full)),
+      (len(_short), statistics.median(_short), min(_short), max(_short)), _sus),
+     ((5, 9.4, 8.8, 11.2), (9, 4.0, 2.5, 4.5), [10.4, 11.3]))
 
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))
