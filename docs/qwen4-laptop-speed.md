@@ -1,6 +1,6 @@
 # 🧭 Qwen4-35B-A3B on this laptop: investigation plan
 
-Started 2026-12-12. **Status: phases 0–4 done, phase 5 (the plan) written and annotated 2026-12-13; nothing of it built yet.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
+Started 2026-12-12. **Status: phases 0–4 done; Stage 2 (zero-C++ launcher/build-pin/harness defaults) implemented and verified 2026-12-13; Stage 3 custom C++/CUDA (C2–C7) not built yet.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
 
 Projects like [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (RTX 3060 12 GB + 16 GB RAM) and
 [qwen4-vulkan-880m](https://github.com/enruben/qwen4-vulkan-880m) (Radeon 880M iGPU + 64 GB DDR5) tune
@@ -624,6 +624,27 @@ All non-root probes ran on `../llama.cpp-qwen4-laptop` (`e91b23f4a`, upstream `b
   - **Upstream `b344b48b1` CUDA graphs (`NCMOE 40`, `tg32`):** Still `5,529` nodes and `82` splits/token (`30` one-time DeltaNet warmup resets, `1,271` graph reuses).
   - **CPU `MUL_MAT_ID` batch scaling (`test-backend-ops`, `m=768, k=2048, n_mats=128, n_used=8`):** At `n=1`: `q4_K` `119.7 µs` (`210.3 GFLOPS`) vs `iq4_xs` `153.5 µs` (`163.9 GFLOPS`). At **`n=4` and `n=8`**, efficiency **collapses for both**: `q4_K` drops to `141.0` / `138.3 GFLOPS` (`714` / `1,456 µs`) and `iq4_xs` drops to `139.7` / `131.3 GFLOPS` (`721` / `1,534 µs`) — confirming **C2** (repacked multi-token AVX2 `MUL_MAT_ID` for both `iq4_xs` and `q4_K`) is now the highest-leverage decode & MTP-verify patch.
   - **Hard physical-core pinning (`taskset -c 0,1,2,3,4,5` at `NCMOE 40`):** Slower (`27.77 ± 0.45` vs `29.59 tok/s`, GPU also cooler/slower at `1,485 MHz` med + CUDA/OS thread contention on cores 0–5). Drop hard `taskset` pinning from C2.
+- **P1a (root read-only, [`root-readonly-20261213.txt`](../bench/qwen4-speed/raw/root-readonly-20261213.txt)):**
+  - **RAM (`dmidecode -t memory`):** 2 × 16 GB **dual-channel, dual-rank (`Rank: 2`) DDR4-2667 MT/s** (Samsung `M471A2K43CB1-CTD` + Micron `16ATF2G64HZ-2G6J1`). Theoretical peak = `42.67 GB/s`, so Phase 1's `37.5 GB/s` is **87.9%** of peak.
+  - **Dell thermal mode (`smbios-thermal-ctl`):** Currently **`Balanced`** (supports `Balanced`, `Cool Bottom`, `Quiet`, `Performance`). [`probe_root_p1b_p2.sh`](../bench/qwen4-speed/probe_root_p1b_p2.sh) (`perf stat` dTLB + `Balanced` vs `Performance` vs `max_perf_pct=75`, self-reverting) is ready on disk for a future `peekexec` run.
+
+#### Stage 2 implementation & acceptance results (2026-12-13)
+
+Landed zero-C++ defaults across [`config/llama-builds.conf`](../config/llama-builds.conf), [`scripts/run-qwen.sh`](../scripts/run-qwen.sh), and [`bench/qwen4-speed/harness.py`](../bench/qwen4-speed/harness.py):
+- **Build pin:** Stock upstream `b344b48b1fd6c54eaaf976d1743f7f0459e5d196` (`../llama.cpp-qwen4-laptop`, branch `qwen4-laptop`; `scripts/llm qwen4` `pin_check` green).
+- **Defaults (64K Pi profile):** `CTX=65536`, `BATCH=4096`, `UBATCH=4096`, `NCMOE=40`, `MTP=1` (`--spec-type draft-mtp --spec-draft-n-max 1 -ot 'blk\.40\.ffn_.*_exps=CPU'`), `GGML_OP_OFFLOAD_MIN_BATCH=192`. Opt-in 128K (`CTX=131072 scripts/llm qwen4`) automatically steps default `BATCH`/`UBATCH` down to `2048` (`6,207 MiB` total VRAM at startup) so it never OOMs.
+- **Acceptance (`harness.py --tag stage2-default`, 2 full runs, server restarted each time, [`ledger.jsonl`](../bench/qwen4-speed/ledger.jsonl) `20261213-134245` & `20261213-134648`, `llama_commit = b344b48b1`, `dirty = False`):**
+
+| Metric | `base` (`sync1204`, 128K, 885 MHz) | `stage2-default` (`b344b48b1`, 64K, boosted 1.41–1.46 GHz med) | Change |
+|---|---:|---:|---:|
+| Prose decode | 23.07 tok/s | **28.21 tok/s** | +22.3% |
+| 16K decode / prefill | 20.33 / 276.45 tok/s | **29.98 / 694.09 tok/s** | +47.5% / **2.51×** |
+| Agentic 32K prefill / 3.5K tool result | 262.41 tok/s / 16.53 s | **680.40 tok/s / 6.01 s** | **2.59×** / **−63.6%** |
+| Agentic 48K code decode (512 tok, turn 1 / turn 2) | 16.02 / 15.68 tok/s | **30.96 / 30.17 tok/s** (91% draft accept) | **+93.3% / +92.4%** |
+| Agentic 48K 3.5K tool result | 17.95 s | **6.00 s** | **−66.6% (3.0× faster)** |
+| Server VRAM peak (above 480–484 MiB desktop) | 5,803 MiB | **5,825–5,885 MiB** (`6,309–6,365` total) | +22–82 MiB |
+
+- **Notes & guardrails:** Greedy output is **100% deterministic run-to-run** (`greedy_check.py stage2-default --ref stage2-default`: `all same`, 8/8 replies). On `agentic32k`, `-ub 4096`'s summation order caused the model to emit a valid 31/32-token `read_file` tool call (`src/llama-batch.h` / `src/llama-memory-recurrent.h`), so `agentic48k` (512 tokens both turns) is the clean 512-token code-decode comparison. Part of the gain over 2026-12-12 reflects the GPU boosting to `1,410–1,462 MHz` median (`1,815 MHz` peak, `max_gpuC = 77 °C`, still in Dell `Balanced` mode) vs `885 MHz` on 2026-12-12. Remaining Stage 2 guardrail checks: full `pibench` (`high` and `low` thinking) and vision probe on the new defaults.
 
 ### How long each item takes (estimate, 2026-12-13)
 

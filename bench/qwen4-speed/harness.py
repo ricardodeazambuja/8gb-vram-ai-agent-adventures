@@ -18,7 +18,8 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-LLAMA = os.path.abspath(os.path.join(REPO, "..", "llama.cpp-sync1204"))
+LLAMA_SRC = os.path.abspath(os.path.join(REPO, "..", "llama.cpp-sync1204"))
+LLAMA_DEFAULT = os.path.abspath(os.path.join(REPO, "..", "llama.cpp-qwen4-laptop"))
 LLAMA_SRC_COMMIT = "7fd00690b"   # text source for long contexts (fixed, whatever the build under test is)
 LEDGER = os.path.join(HERE, "ledger.jsonl")
 RAW = os.path.join(HERE, "raw")
@@ -55,7 +56,7 @@ def http(path, body=None, port=8090, timeout=3600):
 
 
 def git_show(path):
-    return subprocess.run(["git", "-C", LLAMA, "show", f"{LLAMA_SRC_COMMIT}:{path}"], check=True,
+    return subprocess.run(["git", "-C", LLAMA_SRC, "show", f"{LLAMA_SRC_COMMIT}:{path}"], check=True,
                           capture_output=True, text=True).stdout
 
 
@@ -373,12 +374,13 @@ def main():
     rows = sampler.rows
     peak = lambda k: max((r[k] for r in rows if k in r), default=None)
     log = open(os.path.join(rdir, "server.log")).read() if os.path.exists(os.path.join(rdir, "server.log")) else ""
+    llama_dir = os.path.abspath(env.get("QWEN4_LLAMA") or LLAMA_DEFAULT)
     line = {
         "run_id": run_id, "tag": a.tag, "env": env, "workloads": a.workloads, "reps": a.reps, "note": a.note,
         "time": datetime.datetime.now().isoformat(timespec="seconds"),
         "repo_commit": sh(f"git -C {REPO} rev-parse --short HEAD"),
-        "llama_commit": sh(f"git -C {LLAMA} rev-parse --short HEAD"),
-        "llama_dirty": bool(sh(f"git -C {LLAMA} status --porcelain --untracked-files=no")),
+        "llama_commit": sh(f"git -C {llama_dir} rev-parse --short HEAD"),
+        "llama_dirty": bool(sh(f"git -C {llama_dir} status --porcelain --untracked-files=no")),
         "server_cmd": next((l for l in log.splitlines() if "listening" in l), ""),
         "desktop_vram_mib": desk_vram, "peak_vram_mib": peak("vram_mib"),
         "peak_cpu_c": peak("coretemp1"), "peak_gpu_c": peak("gpu_c"), "peak_psi10": peak("psi10"),

@@ -336,22 +336,26 @@ case "$QMODEL" in
     # 2048 tokens per attention layer), 4-branch hyper-connection residuals, a 1-layer MTP head (in the
     # file) and a 20B n-gram embedding table at layer 2. The table (the second file, 11.5 GB) stays on
     # disk under llama.cpp's default --lazy-mode auto; only the first file's 20.5 GB is loaded.
-    # Needs upstream 74e7f4465 (tokenizer "qwen4"): our fork's adventures-sync-2026-12-04 branch, built
-    # in a worktree next to the default build (QWEN4_LLAMA). Sampling: the card's thinking-mode settings.
-    # See docs/models/qwen4-35b-a3b.md.
+    # Runs on stock upstream b344b48b1 (qwen4-laptop checkout, pinned in config/llama-builds.conf):
+    # sparse FA decode (#33682), QSA row lists (#33007), CUDA Qwen4 fusions (#33707, #33868, #34052),
+    # and MTP fixes (#33702, #33778). Sampling: the card's thinking-mode settings.
+    # See docs/models/qwen4-35b-a3b.md and docs/qwen4-laptop-speed.md.
     KIND=moe
     _dir="$REPO_ROOT/models/qwen4-35b-a3b"
     _model="$_dir/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
     _mmproj="$_dir/mmproj-F16.gguf"
     ALIAS=qwen4-35b-a3b
-    _ngl=99; _ctx=; _minp=0
-    _bin="${QWEN4_LLAMA:-$REPO_ROOT/../llama.cpp-sync1204}/build/bin/llama-server"
-    # Measured 2026-12-04 (desktop ~1.5-2.1 GB VRAM by day), 128K q8_0 KV: NCMOE 34 ran out for the KV cache, and at
-    # NCMOE 38 -ub 2048's 1.5 GiB compute buffer did not fit (big vocab), so -ub 1024. Own peak 7356 MiB with the desktop;
-    # decode 25.3 tok/s, prefill 273 tok/s (bench/qwen4/raw/). MOE_CACHE=1100 (same VRAM) gave 25.5 / 159: not worth it.
-    _ncmoe=38
-    _batch=2048
-    _ubatch=1024
+    _ngl=99; _ctx=65536; _minp=0
+    _bin="${QWEN4_LLAMA:-$REPO_ROOT/../llama.cpp-qwen4-laptop}/build/bin/llama-server"
+    # Measured 2026-12-13 (docs/qwen4-laptop-speed.md): 64K default frees ~1.1 GB VRAM vs 128K, fitting
+    # -ub 4096 + MTP depth 1 + NCMOE 40 (~5.8 GB server peak, ~7.5 GB with daytime desktop); at CTX>65536
+    # (e.g. CTX=131072 opt-in) default batch/ubatch steps down to 2048 (~5.9 GB server).
+    # GGML_OP_OFFLOAD_MIN_BATCH=192 avoids PCIe expert upload on short Pi turns (pp32 2.4x, pp64 1.8x faster).
+    _ncmoe=40
+    _batch=4096
+    _ubatch=4096
+    _mtp=1
+    _offload_min_batch=192
     _temp=1.0 ;;
   lfm25)
     # LiquidAI LFM2.5-24B-A2B: not a Qwen. 40 layers (30 short-conv + 10 GQA attention), the first 2
@@ -513,7 +517,12 @@ MODEL="${MODEL:-$_model}"
 MMPROJ="${MMPROJ:-$_mmproj}"
 MMPROJ_GPU="${MMPROJ_GPU:-${_mmgpu:-0}}"
 IMAGE_MAX_TOKENS="${IMAGE_MAX_TOKENS:-${_imgmax:-}}"
-if [ "$KIND" = moe ]; then CTX="${CTX:-131072}"; else CTX="${CTX:-${_ctx:-32768}}"; fi
+if [ "$KIND" = moe ]; then CTX="${CTX:-${_ctx:-131072}}"; else CTX="${CTX:-${_ctx:-32768}}"; fi
+# Qwen4 128K opt-in safety: -ub 4096 + MTP1 exceeds daytime VRAM at CTX > 65536, so step default batch/ubatch to 2048.
+if [ "$QMODEL" = qwen4 ] && [ "$CTX" -gt 65536 ] 2>/dev/null; then
+  _batch=2048
+  _ubatch=2048
+fi
 NCMOE="${NCMOE-$_ncmoe}"   # unset -> per-model default; set-but-empty -> all on CPU
 MOE_CACHE="${MOE_CACHE:-}"
 gpu_used_mib() { command -v nvidia-smi >/dev/null 2>&1 &&
@@ -547,7 +556,7 @@ MOE_CACHE_MAX_BATCH="${MOE_CACHE_MAX_BATCH:-}"
 MOE_CACHE_SHARE="${MOE_CACHE_SHARE:-0.95}"
 NGL="${NGL:-$_ngl}"
 KVQUANT="${KVQUANT:-${_kv:-q8_0}}"
-MTP="${MTP:-0}"
+MTP="${MTP:-${_mtp:-0}}"
 FA="${FA:-${_fa:-on}}"
 LOOPS="${LOOPS:-2}"
 if [ "$LOOPS" -ge 3 ] 2>/dev/null; then _loopkv=last_loop; else _loopkv=per_loop; fi
@@ -607,6 +616,10 @@ if [ "$KIND" = moe ]; then
   elif [ -n "$NCMOE" ]; then
     OFFLOAD_ARGS+=(--n-cpu-moe "$NCMOE")
     echo ">> MoE: experts of first $NCMOE layers on CPU, the rest on GPU"
+    if [ -n "${_offload_min_batch:-}" ]; then
+      export GGML_OP_OFFLOAD_MIN_BATCH="${GGML_OP_OFFLOAD_MIN_BATCH:-$_offload_min_batch}"
+      echo ">> MoE: CPU handles batches < $GGML_OP_OFFLOAD_MIN_BATCH tokens (GGML_OP_OFFLOAD_MIN_BATCH=$GGML_OP_OFFLOAD_MIN_BATCH)"
+    fi
   else
     OFFLOAD_ARGS+=(--cpu-moe)
     echo ">> MoE: all experts on CPU (RAM)"
@@ -616,14 +629,17 @@ else
   echo ">> dense: $NGL layers on GPU, the rest on CPU"
 fi
 
-# --- speculative decoding (dense only) --------------------------------------
+# --- speculative decoding (dense models + qwen4 MTP depth 1) ----------------
 SPEC_ARGS=()
 if [ "$MTP" = 1 ]; then
   if [ "$KIND" = dense ]; then
     SPEC_ARGS=(--spec-type draft-mtp --spec-draft-p-min 0)
     echo ">> MTP: speculative decoding with the embedded MTP head (p_min forced to 0)"
+  elif [ "$QMODEL" = qwen4 ]; then
+    SPEC_ARGS=(--spec-type draft-mtp --spec-draft-n-max 1 -ot 'blk\.40\.ffn_.*_exps=CPU')
+    echo ">> MTP: qwen4 depth-1 speculative decoding (MTP layer blk.40 experts on CPU)"
   else
-    echo ">> MTP: ignored — dense models only"
+    echo ">> MTP: ignored — dense models and qwen4 only"
   fi
 fi
 

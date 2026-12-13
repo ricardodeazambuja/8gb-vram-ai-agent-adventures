@@ -5,41 +5,18 @@ Read this file first on any restart.
 
 ## Now (2026-12-13)
 
-- Phases 0-4 done and committed; phase 5 (the plan, 6 items) written, plus plan review annotations (A1–A9),
-  hardware-specific custom-software roadmap (C1–C7), diagnostic probe runbooks (P1a–P3), and **non-root probe
-  results** added to [docs/qwen4-laptop-speed.md](../../docs/qwen4-laptop-speed.md). Nothing of phase 5 or C1–C7 is
-  landed in repo configs/code yet.
-- Key non-root probe results (2026-12-13, Chrome closed: 28.5 GiB RAM / 7.1 GiB VRAM free):
-  - GPU boosts freely to `1,605–1,815 MHz` (`60–90 W`) right now without root: plain `llama-bench` `NCMOE 40` hit
-    `29.59 tok/s` (`33.27` at `NCMOE 32`); boosted split is `18.7 ms` CPU (55%) vs `15.1 ms` GPU (45%), flipping the
-    primary decode bottleneck to the CPU (`C2`)!
-  - `GGML_OP_OFFLOAD_MIN_BATCH=192` speeds up short turns `2.39×` (`pp32`: 842→352 ms), `1.77×` (`pp64`: 1,078→608 ms),
-    `1.20×` (`pp128`: 1,295→1,075 ms).
-  - Live 5-turn Pi simulation (`64K`, `-ub 4096`, `MTP1`, `NCMOE 40`, `offload=192`, `--mmproj`, `temp=1.0`, thinking ON):
-    `28.1–32.5 tok/s` code/tool decode, `640–669 tok/s` 14.6K prefill, `0.71–0.75 s` short-turn TTFT, **100.0% DeltaNet
-    prefix-cache reuse** across all 5 turns, `73–100%` MTP acceptance, clean multimodal image turn; peak VRAM `5,825 MiB`
-    server (`+1,338 MiB` MTP buffer at `-ub 4096`), peak RSS `24,950 MiB` during big CPU image encode.
-  - CPU `MUL_MAT_ID` at `n=4/8` collapses in GFLOPS for BOTH `q4_K` (`210 → 138 GFLOPS`) and `iq4_xs` (`164 → 131 GFLOPS`),
-    making **C2** (repacked multi-token AVX2 kernel) even higher ROI; hard `taskset -c 0-5` pinning was slower (`27.8 tok/s`).
-- Numbers: `python3 bench/check_numbers.py` (qwen4-speed sections) recomputes every figure in the doc from
-  ledger.jsonl and raw/.
-- Builds: ../llama.cpp-qwen4-laptop is on branch `qwen4-laptop-mtp-shard` (upstream b344b48b1 + two loader probe
-  commits that act only when an MTP block is passed with --shard), tests enabled for test-backend-ops.
-  ../llama.cpp-sync1204 untouched (the A/B baseline).
-- Downloads: the ~23 GB of unused Phase 4 probe downloads (`UD-IQ3_XXS`, Unsloth MTP Q8_0 + DFlash, CodeMTP BF16)
-  and other superseded Tier 1/2/3 models (`flint`, `bonsai2`) were deleted on 2026-12-13 (disk now 268 GiB free,
-  71% used on `/dev/sda1`); `UD-IQ4_XS` (both shards) and `mmproj-F16.gguf` remain intact.
+- **Stage 2 (zero-C++ defaults) implemented, verified, and committed:**
+  - `../llama.cpp-qwen4-laptop` checked out to pure upstream branch `qwen4-laptop` (`b344b48b1fd6c54eaaf976d1743f7f0459e5d196`) and rebuilt.
+  - Updated `config/llama-builds.conf`, `scripts/run-qwen.sh` (`CTX=65536`, `-ub 4096`, `NCMOE=40`, `MTP=1` with `blk.40` on CPU, `GGML_OP_OFFLOAD_MIN_BATCH=192`; `CTX=131072` auto-steps `-ub 2048`), `bench/qwen4-speed/harness.py` (`llama_commit` fix), and docs (`qwen4-laptop-speed.md`, `models/qwen4-35b-a3b.md`, `llama-cpp-builds.md`, `getting-started.md`).
+  - Acceptance (`harness.py --tag stage2-default`, 2 runs, `greedy_check.py`: `all same`, `llama_commit = b344b48b1`):
+    prose **28.21 tok/s** (+22%), 16K decode **29.98** (+48%) / prefill **694.09** (2.51×), 32K prefill **680.40** (2.59×) / 3.5K tool **6.01 s** (−64%), 48K code decode **30.96 / 30.17 tok/s** (+93%, 91% draft accept) / 3.5K tool **6.00 s** (−67%); server VRAM peak **5,825–5,885 MiB**; GPU boosted `1,410–1,462 MHz` med (max `1,815 MHz`, `77 °C`, Dell `Balanced` mode).
+- **Root check #1 done (`raw/root-readonly-20261213.txt`):** 2 × 16 GB dual-channel dual-rank DDR4-2667 (`42.67 GB/s` theoretical, `37.5 GB/s` = 87.9%); Dell thermal mode is `Balanced` (`Performance` supported).
+- **Root check #2 queued (`bench/qwen4-speed/probe_root_p1b_p2.sh`):** timed out in `peekexec`; ready on disk for `perf stat` dTLB + `Balanced` vs `Performance` vs `max_perf_pct=75` (self-reverting).
+- Numbers: `python3 bench/check_numbers.py` and `python3 utils/check_docs.py` both pass.
+- Downloads: ~196 GiB of superseded/unused models deleted on 2026-12-13 (disk 268 GiB free, 71% used on `/dev/sda1`); `UD-IQ4_XS` (both shards) and `mmproj-F16.gguf` remain intact.
 
 ## Waiting on the user
 
-- Root-only probes (when at desk for `peekexec`, which timed out earlier):
-  - `bench/qwen4-speed/root_readonly.sh` (`dmidecode` + `smbios-thermal-ctl -i/-g`),
-  - P1b CPU `max_perf_pct=75` sustain check (to stop warm GPU clock drift from `1,755 → 1,305 MHz`),
-  - P2 `sudo perf stat` dTLB check (`perf_event_paranoid = 4`).
-- Ready to implement whenever approved:
-  - **Stage 2 (zero-C++ wins):** switch Qwen4 to upstream (`run-qwen.sh` + `config/llama-builds.conf`), 64K default
-    (`-ub 4096` or `2048` + `MTP1` + `GGML_OP_OFFLOAD_MIN_BATCH=192`), `harness.py` `llama_commit` fix, plus `pibench`
-    check (`low` vs `high` thinking).
-  - **Stage 3 (custom C++/CUDA/AVX2):** **C2** (repacked multi-token `IQ4_XS`/`Q4_K` AVX2 `MUL_MAT_ID`) is now #1 decode
-    priority at boosted clocks, followed by **C5** (shared MTP compute buffer, −1.34 GiB VRAM), **C3** (async shared-expert
-    overlap), and **C4** (double-buffered / layer-first PCIe prefill).
+- Optional root probe when at desk: run `bench/qwen4-speed/probe_root_p1b_p2.sh` via `peekexec`.
+- Remaining Stage 2 guardrails: full `pibench` (`high` and `low` thinking) and vision probe on the new defaults.
+- **Stage 3 (custom C++/CUDA/AVX2):** Ready to start in order of measured ROI: **C2** (Coffee Lake AVX2 repacked multi-token `IQ4_XS`/`Q4_K` `MUL_MAT_ID`) → **C5** (shared MTP compute buffer, −1.34 GiB VRAM) → **C3** (async shared-expert overlap) → **C4** (double-buffered / layer-first PCIe prefill).

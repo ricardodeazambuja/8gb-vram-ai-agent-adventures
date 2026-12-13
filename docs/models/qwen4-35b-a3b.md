@@ -5,10 +5,10 @@
 > | | |
 > |---|---|
 > | On disk | 32 GB in two shards (`UD-IQ4_XS`: 20.5 GB model + 11.5 GB n-gram table, read from disk on demand) + 0.9 GB vision projector |
-> | Where it lives | 38 of 40 layers' experts and the n-gram table off the GPU, everything else on it; 20.3 GB of RAM |
-> | Context | **128K** (the model does 1M) |
-> | Generation | **25.3 tok/s** (Qwen3.6: 22.8 static, 39.4 with its expert cache); the cache and MTP don't help here |
-> | Prompt processing | **273 tok/s** (16K-token prompt) |
+> | Where it lives | All 40 main layers' experts (`NCMOE 40`) + `blk.40` MTP experts in RAM, n-gram table on disk, everything else on GPU; ~21 GB RAM |
+> | Context | **64K** default (`CTX=131072` for 128K opt-in; the model does 1M) |
+> | Generation | **28–31 tok/s** (`b344b48b1` + MTP depth 1, 2026-12-13; 25.3 tok/s on 2026-12-04 build) |
+> | Prompt processing | **680–694 tok/s** (16K–32K at `-ub 4096`; 273 tok/s on 2026-12-04 build); **6.0 s** for a 3.5K tool result |
 > | Code check | correct, 0/500 wrong, 991 tokens |
 > | [pibench](../pibench.md) | **17/18** solved (99% of hidden tests), **1.6 min** median per run |
 > | [Vision probe](../vision-probe.md) | **97%**: OCR, understanding and CAD perfect; boxes 89%, and 78% in pixels as asked (Qwen3.6: 7%) |
@@ -51,16 +51,11 @@ It needs about **21 GB of free RAM**: close the browser first.
 
 ## Install & run
 
-It needs llama.cpp with upstream `74e7f4465` (#33626, "model: qwen4"), which our default build
-(`adventures-sync-2026-11-08`) doesn't have (it fails with an unknown tokenizer pre `qwen4`). Merging upstream into
-our branch conflicted heavily, so for now Qwen4 runs from a second build, upstream `df636cd87` (2026-12-04)
-plus our `--moe-cache-max-batch` patch, branch `adventures-sync-2026-12-04` in our fork. Qwen4 doesn't use
-the expert cache, so a stock upstream build at `df636cd87` or later works too. `run-qwen.sh` looks for it in
-`../llama.cpp-sync1204/build/`, or wherever `QWEN4_LLAMA` points.
+It needs llama.cpp with upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures-sync-2026-11-08`) doesn't have. Qwen4 runs from a stock upstream checkout in `../llama.cpp-qwen4-laptop/build/` (pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points.
 
 ```bash
-# 0. A llama.cpp build with Qwen4 support, next to this repo (stock upstream works)
-LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=df636cd87 SRC_DIR=../llama.cpp-sync1204 \
+# 0. A stock upstream llama.cpp build for Qwen4, next to this repo
+LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=b344b48b1 SRC_DIR=../llama.cpp-qwen4-laptop \
   bash scripts/build-llama-cuda.sh
 
 # 1. Download + sha256-check (~33 GB), then audit it
@@ -91,9 +86,12 @@ All on the laptop (RTX 2070 Max-Q 8 GB, 32 GB RAM), 128K context, q8_0 KV, 2026-
 
 | Setup | Decode | Prompt (16K tokens) | VRAM |
 |---|---:|---:|---|
-| **Static, NCMOE 38, `-ub 1024`** (default) | **25.3 tok/s** | **273 tok/s** | own peak 7356 MiB with the desktop |
-| Expert cache 1100 MiB, max batch 128 (same VRAM) | 25.5 tok/s | 159 tok/s | |
-| MTP draft depth 1 (NCMOE 39, MTP layer's experts on the CPU) | 24.7 tok/s | 246 tok/s | 7321 MiB |
+| **Current default (2026-12-13, `b344b48b1`, 64K, `-ub 4096`, `NCMOE 40`, MTP 1, `offload=192`)** | **28.2 prose / 31.0 code (48K)** | **694 tok/s** (3.5K tool: **6.0 s**) | 5.8–5.9 GB server (~7.5 GB daytime) |
+| Initial 2026-12-04 default (static, `NCMOE 38`, `-ub 1024`, 128K) | **25.3 tok/s** | **273 tok/s** | own peak 7356 MiB with the desktop |
+| Expert cache 1100 MiB, max batch 128 (same VRAM, 2026-12-04) | 25.5 tok/s | 159 tok/s | |
+| MTP draft depth 1 (`NCMOE 39`, MTP experts on CPU, 2026-12-04) | 24.7 tok/s | 246 tok/s | 7321 MiB |
+
+Full 2026-12-13 speed investigation and acceptance runs: [`docs/qwen4-laptop-speed.md`](../qwen4-laptop-speed.md).
 
 - **Expert cache:** no gain. It gets 1100 MiB here against 2900 MiB on Qwen3.6, about 6% of the 18 GB of experts,
   and prompt processing suffers. Static it is.
@@ -166,8 +164,11 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 
 | Variable | Default | Notes |
 |---|---|---|
-| `NCMOE` | 38 | 37 would need ~0.4 GiB more VRAM than the desktop leaves by day |
-| `UBATCH` | 1024 | 2048 doesn't fit at NCMOE 38 |
-| `KVQUANT` | q8_0 | 128K = 1360 MiB |
-| `QWEN4_LLAMA` | `../llama.cpp-sync1204` | the llama.cpp tree whose `build/bin/llama-server` runs Qwen4 |
-| `EXTRA_ARGS` | | e.g. MTP: `--spec-type draft-mtp --spec-draft-n-max 1 -ot blk\.40\.ffn_.*_exps=CPU` with `NCMOE=39` |
+| `CTX` | 65536 | 64K Pi default; set `CTX=131072` for 128K opt-in (auto-steps `BATCH`/`UBATCH` to `2048`) |
+| `NCMOE` | 40 | All 40 main expert layers on CPU; frees VRAM for `-ub 4096` + MTP depth 1 |
+| `UBATCH` | 4096 | Auto-steps to `2048` when `CTX > 65536` |
+| `MTP` | 1 | Depth-1 speculative decoding with `blk.40` experts on CPU (`MTP=0` disables) |
+| `GGML_OP_OFFLOAD_MIN_BATCH` | 192 | Keeps short turns (<192 tokens) on CPU (2.4× faster `pp32`, 1.8× faster `pp64`) |
+| `KVQUANT` | q8_0 | 64K = ~853 MiB (KV + indexer), 128K = ~1,705 MiB |
+| `QWEN4_LLAMA` | `../llama.cpp-qwen4-laptop` | stock upstream `b344b48b1` tree (`config/llama-builds.conf`) |
+| `EXTRA_ARGS` | | extra flags passed through to `llama-server` |
