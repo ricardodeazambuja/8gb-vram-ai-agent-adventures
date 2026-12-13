@@ -1,6 +1,6 @@
 # 🧭 Qwen4-35B-A3B on this laptop: investigation plan
 
-Started 2026-12-12. **Status: phases 0–4 done, phase 5 (the plan) written 2026-12-13; nothing of it built yet.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
+Started 2026-12-12. **Status: phases 0–4 done, phase 5 (the plan) written and annotated 2026-12-13; nothing of it built yet.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
 
 Projects like [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (RTX 3060 12 GB + 16 GB RAM) and
 [qwen4-vulkan-880m](https://github.com/enruben/qwen4-vulkan-880m) (Radeon 880M iGPU + 64 GB DDR5) tune
@@ -446,6 +446,184 @@ fewer threads for heat (no loss over 10 minutes to begin with); `-ub 4096` at 12
 (decode −20%, KLD 4.6× the floor); the DFlash drafter (decode −12% to −26%); loading without mmap (no change).
 **Dropped in phase 1:** expert cache, `--poll`, `--repack`, CUDA graphs on/off, more than 3–6 threads, the n-gram
 table.
+
+### Plan review annotations (2026-12-13)
+
+Annotations on Phase 5 for running Qwen4 with Pi at a reasonable context size; existing Phase 0–5 numbers and text above are left intact.
+
+1. **A1 — Benchmark and validate under real Pi conditions (thinking on, stochastic sampling, `/v1/chat/completions`, vision projector loaded)**
+   - **Revision:** Add a Pi-realistic validation workload to Phase 5 acceptance tests (for items #1–#3): `/v1/chat/completions` with `reasoning_effort` on (`low` and `high`), thinking-mode sampling (`temp=1.0`, `top_p=0.95`, `top_k=20`), multi-turn tool calls, and the vision projector loaded (no `--no-image`), measuring end-to-end multi-turn wall-clock time alongside decode tok/s.
+   - **Evidence / references:**
+     - [`harness.py`](../bench/qwen4-speed/harness.py) runs `/completion` with `reasoning_effort: "off"`, `enable_thinking: False` (line 206), greedy `temperature: 0`, `top_k: 1` (lines 215–216), and always passes `--no-image` (line 176).
+     - Real Pi sessions via [`scripts/llm`](../scripts/llm) and [`scripts/run-qwen.sh`](../scripts/run-qwen.sh) (lines 345, 355, 556–557, 571, 643) load the 0.9 GB CPU vision projector by default and use thinking-mode sampling (`temp=1.0`, `top_p=0.95`, `top_k=20`); [`config/pi-provider.json`](../config/pi-provider.json) (lines 178–193) enables `reasoning: true` and maps Pi's default `medium` to `high`.
+     - In [`ledger.jsonl`](../bench/qwen4-speed/ledger.jsonl) (`u-ub2048-nc40` vs `u-mtp1-ub2048-nc40`), MTP's draft pass on prompt tokens reduces `agentic32k` turn-1 prefill from 421.4 to 401.9 tok/s (−4.6%) and turn-2 prefill from 367.4 to 352.7 tok/s (−4.0%, 9.52 s → 9.92 s) — note that Phase 4 above compared turn-1 (420) against turn-2 (353).
+   - **Justification:** Draft acceptance and `--spec-draft-p-min` behave differently under stochastic sampling (`temp=1.0`) and `<think>` prose than under greedy non-thinking code; in a 2–17-turn Pi tool loop ([`pibench.md`](pibench.md), [`models/qwen4-35b-a3b.md`](models/qwen4-35b-a3b.md)), the ~4–5% MTP prefill tax compounds on every tool result; and loading `--mmproj` must be verified against both the 21 GB RAM guardrail and MTP multimodal compatibility.
+
+2. **A2 — Verify 100% prompt-cache reuse in multi-turn Pi sessions (30 recurrent Gated DeltaNet layers)**
+   - **Revision:** Add a pre-implementation check on live Pi tool sessions verifying `cache_n` / `prompt_n` in `llama-server` logs across 5+ turns (and across thinking blocks / tool results). If any unexpected re-prefill occurs, inspect chat-template rendering (`preserve_thinking`) and llama.cpp recurrent-state checkpoint settings.
+   - **Evidence / references:**
+     - Qwen4 has 30 Gated DeltaNet (recurrent) layers + 10 sparse attention layers ([`models/qwen4-35b-a3b.md`](models/qwen4-35b-a3b.md)).
+     - [`scripts/llm`](../scripts/llm) (lines 22–23, 56) previously needed a custom chat-template fix for Gemma to prevent prompt reprocessing in Pi agent loops.
+     - [`models/qwen4-35b-a3b.md`](models/qwen4-35b-a3b.md) notes `preserve_thinking` defaults to `true`.
+   - **Justification:** Unlike pure-attention KV caches where partial prefix shifts are recoverable, recurrent state cannot be sliced arbitrarily without a saved checkpoint. A single silent prefix mismatch in Pi would re-prefill the entire 32K–64K conversation on every turn, dwarfing every decode optimization in Phase 5.
+
+3. **A3 — Probe `reasoning_effort=low` vs `high` as a Pi wall-clock lever**
+   - **Revision:** Add a cheap probe comparing `reasoning_effort=low` vs `high` on pibench (pass rate, hidden tests, median task time, and output tokens).
+   - **Evidence / references:**
+     - [`config/pi-provider.json`](../config/pi-provider.json) (lines 186–192) maps Pi's default `medium` thinking level to `high`.
+     - [`models/qwen4-35b-a3b.md`](models/qwen4-35b-a3b.md) reports Qwen4 already scores 17/18 (99% hidden tests) in 1.6 min median / 1,774 output tokens per task; [`pibench.md`](pibench.md) shows ThinkingCap Gemma halved thinking tokens for 17/18.
+   - **Justification:** Wall-clock time in Pi is `output_tokens / decode_tps + prefill_time`. If `low` preserves 17–18/18 while cutting thinking tokens significantly, it delivers a larger end-to-end Pi speedup than Items #4–#6 combined with zero code changes.
+
+4. **A4 — Flip the default Pi context profile from 128K to 64K (keep 128K opt-in)**
+   - **Revision:** Merge and invert Items #2 and #3 for Pi: make **64K** the primary Pi default (`scripts/llm qwen4`) and keep **128K** as the opt-in long-context profile (`CTX=131072`, `-ub 2048`, `NCMOE 40`). Measure `-ub 4096` + MTP depth 1 and `-ub 2048` + MTP depth 1 at 64K to find the lowest safe `NCMOE` within the daytime VRAM budget.
+   - **Evidence / references:**
+     - In [`ledger.jsonl`](../bench/qwen4-speed/ledger.jsonl), `u-ub4096-nc40` (128K, runs `20261212-230239` and `20261212-233627`) peaks at 5,785 MiB total (5,411 MiB server above 374 MiB desktop), whereas `u-ub4096-nc40-c64k` (64K, run `20261212-230525`) peaks at 4,661 MiB total (4,287 MiB server) — saving **1,124 MiB** of VRAM.
+     - VRAM scaling caveat from [`ledger.jsonl`](../bench/qwen4-speed/ledger.jsonl): MTP depth 1 added ~689–810 MiB at `-ub 1024` (`u-mtp1` 6,211 MiB vs `up1213` 5,401–5,522 MiB server), but **1,076 MiB** at `-ub 2048` (`u-mtp1-ub2048-nc40` 5,875 MiB vs `u-ub2048-nc40` 4,799 MiB server). Because the MTP compute buffer scales with `-ub`, `-ub 4096` + MTP 1 at 64K must be measured directly rather than assumed to add only 700 MiB.
+     - [`scripts/start-qwen.sh`](../scripts/start-qwen.sh) (lines 159–179, `SYNC_PI=1`) already syncs Pi's `contextWindow` to the server's actual `n_ctx` from `/props`.
+     - Each expert layer moved from CPU to GPU saves 0.465 ms/token ([`phase1-model.txt`](../bench/qwen4-speed/raw/phase1-model.txt), line 4) and weighs ~0.41 GiB ([`bench/qwen4/gpu_size.py`](../bench/qwen4/gpu_size.py), [`models/qwen4-35b-a3b.md`](models/qwen4-35b-a3b.md)).
+   - **Justification:** 64K is a practical agentic context window for Pi and frees ~1.1 GB of VRAM to spend on bigger prefill batches (`-ub 4096` halves tool-result time to ~7 s) and/or 2–3 extra GPU expert layers, while avoiding the unexplained −8–14% decode drop seen at `-ub 4096` + 128K.
+
+5. **A5 — Tune `GGML_OP_OFFLOAD_MIN_BATCH` for short Pi turns (32–256 tokens)**
+   - **Revision:** Add a short-turn TTFT probe (64, 128, 256, 512 prompt tokens) sweeping `GGML_OP_OFFLOAD_MIN_BATCH` (e.g., 32, 128, 256, 512) and set the optimal value in [`scripts/run-qwen.sh`](../scripts/run-qwen.sh) for `qwen4`.
+   - **Evidence / references:**
+     - [`phase1-model.txt`](../bench/qwen4-speed/raw/phase1-model.txt) (lines 2–5, 14–15): for batches ≥ 32 tokens, llama.cpp uploads all ~18.8 GB of CPU-held experts over PCIe 3 x8 at 6.5 GB/s = **2.89 s** per ubatch. On CPU, experts take ~17.7 ms/token (reading 494 MiB/token at ~29.3 GB/s effective).
+     - Scaling linearly from single-token CPU time, 32 tokens take ~0.57 s (`32 × 17.7 ms`) vs 2.89 s PCIe upload (~5× faster), and 128 tokens take ~2.27 s (`128 × 17.7 ms`) vs 2.89 s upload, putting the estimated crossover around ~128–160 tokens rather than 32. Because IQ4_XS CPU experts are compute-bound and compute each token's dot products separately even when experts are shared (Phase 1 / Phase 4 #7), sharing saves RAM reads rather than dot-product compute, so the actual crossover must be measured.
+     - [`scripts/run-qwen.sh`](../scripts/run-qwen.sh) (line 604) already uses `GGML_OP_OFFLOAD_MIN_BATCH` for the MoE cache path.
+   - **Justification:** Pi sessions constantly send short user replies and short tool outputs (`ls`, `git status`, small diffs, test summaries) in the 32–256 token range. Raising the offload threshold is a zero-code env var that should cut short-turn TTFT from ~3 s to <1 s.
+
+6. **A6 — Profile the 22 ms GPU decode half and explain the `-ub 4096` @ 128K decode cliff before writing C++ patches**
+   - **Revision:** Before committing to Item #5 (d2t) or any kernel work, run the deferred Question 1.4 per-op timing breakdown (`nsys` or llama.cpp eval callback) on `up1213` + MTP depth 1, and record CUDA free/total VRAM on `-ub 4096` @ 128K vs 64K.
+   - **Evidence / references:**
+     - [`phase1-model.txt`](../bench/qwen4-speed/raw/phase1-model.txt) (lines 4, 12): GPU work is ~22 ms of a 42.2 ms decode token (52% GPU util), larger than the ~17.7 ms CPU expert half; Phase 1 above records the GPU running at 885 MHz of 2,100 MHz at ~40 W of its 80 W limit.
+     - Phase 4 noted `-ub 4096`, `NCMOE 40` at 128K dropped decode 8–14% across 2 runs without explanation (19.8 / 20.9 vs 22.7 / 22.1 at 64K).
+   - **Justification:** Per-op GPU timings directly measure (a) the true cost of the 248K draft LM head (validating or ruling out Item #5 before spending 0.5–2 days porting d2t) and (b) whether the 22 ms GPU half is clock-bound (predicting Item #4's gain). Identifying the VRAM oversubscription cliff prevents silent 10–15% decode regressions during daytime Pi use.
+
+7. **A7 — Re-rank Phase 5: promote Item #4 (GPU clock), defer Item #5 (d2t), drop Item #6 (Q4_K gate/up)**
+   - **Revision:**
+     - **Promote Item #4 (GPU clock)** ahead of #5 and #6: it targets the >50% GPU half running at 885 / 2,100 MHz with +12% to +23% lossless estimated upside and zero fork maintenance.
+     - **Defer Item #5 (d2t)** unless A6's GPU profile shows the draft LM head is >5% of decode time: +2–4% estimated for 0.5–2 days of custom C++ porting + maintaining a fork patch + auditing a custom d2t tensor is low ROI.
+     - **Drop Item #6 (Q4_K gate/up experts):** Phase 4 estimated ≤ +7% decode (barely above Phase 0's 6% decode noise floor) at the cost of +6% more RAM/PCIe bytes (hurting PCIe-bound prefill), a ~21 GB download on 74 GB free disk ([`STATE.md`](../bench/qwen4-speed/STATE.md)), a full GGUF security audit, and losing Unsloth's dynamic imatrix calibration.
+   - **Justification:** Focuses effort on high-ROI, lossless, low-maintenance changes that stack cleanly for Pi.
+
+8. **A8 — Fix missing scope in Item #1 (`config/llama-builds.conf`)**
+   - **Revision:** Add [`config/llama-builds.conf`](../config/llama-builds.conf) (line 7, `qwen4` pin) to Item #1's scope alongside [`scripts/run-qwen.sh`](../scripts/run-qwen.sh).
+   - **Evidence / references:** [`scripts/llm`](../scripts/llm) (lines 161–173, 269–270) reads [`config/llama-builds.conf`](../config/llama-builds.conf) to set `QWEN4_LLAMA` when launching `scripts/llm qwen4` and warns in `pin_check` if `/props` `build_info` does not match the pinned commit (`7fd00690ba372756c6f5d98f319e3aedfc4fc293`).
+   - **Justification:** Updating only `scripts/run-qwen.sh` would leave `scripts/llm qwen4` still launching `../llama.cpp-sync1204` or printing a pin-mismatch warning.
+
+9. **A9 — Harness & disk hygiene before Phase 5 acceptance runs**
+   - **Revision:**
+     1. Fix `llama_commit` logging in [`harness.py`](../bench/qwen4-speed/harness.py) (lines 21, 380): resolve `LLAMA` from `env.get("QWEN4_LLAMA", ...)` rather than hardcoding `../llama.cpp-sync1204`.
+     2. Align Phase 5 acceptance run counts with Phase 0's protocol (≥ 3 samples, or ABBA for effects <10%, instead of 2 runs).
+     3. Delete the ~23 GB of unused Phase 4 probe downloads (`UD-IQ3_XXS`, Unsloth MTP Q8_0, DFlash, CodeMTP BF16) after user confirmation.
+   - **Evidence / references:**
+     - In [`ledger.jsonl`](../bench/qwen4-speed/ledger.jsonl), all `up1213` and `u-*` runs logged `"llama_commit": "7fd00690b"` (the old sync1204 commit) even though `env.QWEN4_LLAMA` pointed to `../llama.cpp-qwen4-laptop`.
+     - [`STATE.md`](../bench/qwen4-speed/STATE.md) (lines 14–15, 22) records the ~23 GB of unused downloads and 74 GB free disk.
+   - **Justification:** Keeps the committed ledger trustworthy for Phase 5 acceptance and recovers ~23 GB of disk headroom.
+
+### Custom-software & hardware-deep-dive roadmap (2026-12-13)
+
+Hardware-specific findings and custom-software opportunities for running Qwen4-35B-A3B (`UD-IQ4_XS`) with Pi on **this** laptop, recorded here so future sessions do not re-investigate them.
+
+#### Hardware & GGUF ground truths verified on this machine
+
+- **Machine profile:** Dell Inc. G7 7590 (BIOS `1.22.0`), Intel Core i7-8750H (Coffee Lake 6C/12T, AVX2/FMA/F16C, no AVX-512/AVX-VNNI, 192 KiB L1d, 1.5 MiB L2, 9 MiB L3; `scaling_governor=powersave`, `epp=performance`), 32 GB dual-channel DDR4 (37.5 GB/s peak read at 5 threads, [`membw-20261212-2125.txt`](../bench/qwen4-speed/raw/membw-20261212-2125.txt)), RTX 2070 Max-Q (TU106 SM75, 7,785 MiB usable VRAM, GDDR6 at 6,000 MHz = 384 GB/s theoretical, 80 W enforced power limit, driver `580.196.07` / CUDA 13.0 with OpenRM/GSP `EnableGpuFirmware: 18`, `OpenRmEnableUnsupportedGpus: 1`, `HW Power Braking: 76129 us`, `Notebook Dynamic Boost: Not Supported`), PCIe Gen3 x8 (`max_link_width = 16`, `current_link_width = 8`, 6.50 GB/s H2D / 6.58 GB/s D2H, 32 µs 8 KiB round-trip, [`pcie_bw-20261212-2201.txt`](../bench/qwen4-speed/raw/pcie_bw-20261212-2201.txt)).
+- **Hard 885 MHz GPU base-clock clamp (refutes Phase 1's idle-governor hypothesis):** Across all 27 runs in `bench/qwen4-speed/raw/*/samples.jsonl`, `gpu_sm_mhz` never exceeded **885.0 MHz** even once — including `ctx16k` and `agentic32k` prefill at **98–99% GPU utilization**, 61–63 °C GPU temp, and 40–58 W (well under the 80 W limit). Suspects: Dell G7 7590 EC/SMBIOS thermal mode (`smbios-thermal-ctl`), NVIDIA OpenRM/GSP P2 boost clamping on Turing Mobile (`EnableGpuFirmware: 18`), or AC-adapter power-brake clamping (`HW Power Braking`).
+- **~14.5 ms of the 22 ms GPU decode half is NOT VRAM bandwidth:** Parsing shard 1's tensor table gives **2,015.5 MiB (2.113 GB)** of non-expert GPU weights across `blk.0..39` + `output` (excluding CPU `token_embd` and `blk.40` MTP): `attn_qkv_gate` 495.0 MiB (`Q5_K`), `output.weight` 397.9 MiB (`Q6_K`), `ssm_out` 255.0 MiB (`Q8_0`), `attn_q/o/k/v` 294.1 MiB, `hc_*` 309.4 MiB (41 layers), `shexp` 129.6 MiB (41 layers), `ffn_gate_inp` 82.0 MiB (`F32`, 41 layers), and BF16 `ple`/`indexer` weights 65.0 MiB main + 2.5 MiB MTP. Adding the 63.09 MiB recurrent state and sparse KV gives ~2.25 GB/token → **~7.5 ms** VRAM-bandwidth floor at ~300 GB/s effective GDDR6, leaving **~14.5 ms** of SM-clock / small-kernel / 78-split overhead at 885 MHz.
+- **Exact per-layer expert sizes & `-ub 4096` prefill split:** Every main layer `blk.0..39` holds exactly **416.0 MiB** of routed experts (`ffn_gate_exps` + `ffn_up_exps` `IQ4_XS`, `ffn_down_exps` `Q4_K`); only `blk.40` (MTP, `Q5_K`) is **528.0 MiB** (`mtp_dense` = 38.4 MiB). Note that [`phase1_model.py`](../bench/qwen4-speed/phase1_model.py) (line 44) averaged `(min + max)/2`, overestimating 38 main CPU layers as 18.8 GB instead of `38 × 416 MiB = 16.58 GB` (`2.55 s/ubatch`) or `40 × 416 MiB = 17.45 GB` (`2.68 s/ubatch` at 6.50 GB/s). At `-ub 4096`, `NCMOE 40` (16K prefill = 27.6 s at 581 tok/s), true PCIe upload is **~10.5 s** (38%) while **GPU compute at 885 MHz is ~17.1 s (62%)** — strictly serialized.
+- **O(1) recurrent state, KV scaling, and Turing-hostile BF16 weights:** From the untracked verbose debug log (`bench/qwen4-speed/raw/phase1-sync1204-graphdebug.log`, lines 1537, 1582, 1626), all 30 Gated DeltaNet layers' recurrent state is only **63.09 MiB** (`R` 2.81 + `S` 60.00 + `P` 0.28 MiB), and the 10-layer KV + indexer cache is `2.66 + 0.67 = 3.33 MiB` per 256 cells (**853 MiB** at 64K, **1,705 MiB** at 128K). Shard 1 also contains **67.5 MiB** of BF16 weights (`ple_key` 32.0, `indexer.q_proj` 22.0, `ple_value` 8.0, `indexer.k_proj` 5.5 MiB) which SM75 cannot execute on FP16 Tensor Cores.
+
+#### Custom-software & system-level tracks (C1–C7)
+
+1. **C1 — Unlock GPU boost clock + rebalance Dell G7 7590 shared heatpipe (zero C++):**
+   - Diagnose and lift the 885 MHz clamp: check `smbios-thermal-ctl -g` / `performance` mode, test `nvidia-smi -lgc`, and if still clamped under OpenRM/GSP (`580.196.07`), test the proprietary kernel module with `NVreg_EnableGpuFirmware=0` (and verify full-wattage AC adapter detection).
+   - Cap CPU `max_perf_pct` (~70–75% ≈ 2.8–3.0 GHz, or PL1 ~35–40 W): Phase 4 #5 proved CPU throttling to 2.4–2.8 GHz costs zero decode speed, so capping turbo drops CPU temp from 100 °C to ~80–85 °C and hands 25–30 W of shared-cooler headroom to the RTX 2070 Max-Q.
+   - **Expected impact:** −6 to −8 ms/token lossless decode (+18–25%) and ~1.5× faster GPU prefill compute; stacks multiplicatively with C2–C6.
+
+2. **C2 — Custom Coffee Lake AVX2 repacked + multi-token `IQ4_XS` kernel (`ggml-cpu`):**
+   - `ffn_gate_exps` and `ffn_up_exps` (11,232 MiB across 41 layers) are `IQ4_XS` with no repacked AVX2 kernel ([`mmid-cpu-perf.txt`](../bench/qwen4-speed/raw/mmid-cpu-perf.txt): `IQ4_XS` 149.4 µs vs `Q4_K` 114.7 µs). On Coffee Lake AVX2 (no AVX-512/VNNI), `vpshufb` runs only on Port 5 while `vpmaddubsw`/`vpmaddwd` run on Ports 0+1; stock `vec_dot_iq4_xs_q8_K` unpacks 6-bit `scales_l`/`scales_h` inside the inner loop and processes 1 token at a time (unpacking twice on shared MTP verify experts).
+   - Implement load-time 8-row repacking of `IQ4_XS` with pre-unpacked `int8_t[8]` scales (+2.9% RAM, **100% bit-identical weights**, no 21 GB `Q4_K_M` download) plus an `M = 1, 2, 4` token register-tiled AVX2 kernel (1× Port-5 LUT unpack amortized across 2 tokens for MTP verify or 4 tokens for short CPU prefill).
+   - Pin 6 threads to the 6 physical cores and benchmark `MADV_HUGEPAGE` (2 MiB anonymous pages for repacked experts, raising Coffee Lake's 1,536-entry L2 dTLB reach from 6 MiB to 3 GiB across 16.6–17.5 GB of CPU experts).
+   - **Expected impact:** Single-token CPU experts 17.7 ms → ~13.8–14.5 ms (saturating 37.5 GB/s DDR4); ~35–45% cheaper shared-expert compute on MTP verify.
+
+3. **C3 — Async CPU/GPU intra-layer overlap + zero-syscall pinned sync (`ggml_backend_sched`):**
+   - [`phase1-cuda-graphs-summary.txt`](../bench/qwen4-speed/raw/phase1-cuda-graphs-summary.txt) shows 78 strictly sequential splits per token (`GPU → CPU → GPU` 38–40×).
+   - Inside each layer, `ffn_{gate,up,down}_shexp` (130 MiB across 41 layers) and `ffn_gate_inp_shexp` are independent of the CPU routed experts until `routed_out + shared_out`. Dispatch the 8 KiB hidden state + 8 expert IDs to CPU via mapped pinned memory immediately after the router while CUDA executes the shared expert + HC branch prep concurrently; also overlap main `output.weight` (398 MiB) with MTP draft (`blk.40`), and replace 38× `cudaStreamSynchronize` + futex wakeups with a mapped-pinned (`cudaHostAllocMapped`) atomic spin flag.
+   - **Expected impact:** −4 to −5 ms/token lossless.
+
+4. **C4 — Prefill architecture redesign for PCIe Gen3 x8 (6.5 GB/s):**
+   - **C4a (Double-buffered async H2D upload):** Dedicate 2 VRAM staging slots (`2 × 416 = 832 MiB`) + a separate CUDA copy stream so layer $L+1$ DMA overlaps with layer $L$ GPU compute. Combined with C1 clock unlock, drops 16K prefill from 27.6 s → ~12–13 s (~1,250–1,350 tok/s) and a 3.5K tool result from 7.0 s → ~3.2–3.8 s.
+   - **C4b (Layer-first micro-chunked prefill for prompts ≥ 8K):** Process 4 × 4,096-token micro-chunks (= 16K macro-batch) in chronological order (`chunk 0 → 1 → 2 → 3`) through layer $L$ before advancing to layer $L+1$, holding `[16384, 8192]` 4-branch residuals in 256 MiB FP16 (or 512 MiB FP32 for exact parity) VRAM. Uploads each layer's 416 MiB of experts once per 16K tokens instead of 4×, cutting 32K PCIe upload volume 4× (21.5 s → 5.4 s) and targeting **1,500–2,000+ tok/s** cold prefill.
+   - **C4c (Short Pi turns, 32–160 tokens):** Tune `GGML_OP_OFFLOAD_MIN_BATCH` (see A5) to eliminate the 2.68 s full-expert PCIe upload stall on short turns.
+
+5. **C5 — Reclaim ~2.2 GiB VRAM on 8 GB card + SM75 precision cleanup:**
+   - Combine the 64K Pi default (−1,124 MiB vs 128K, A4) with **sharing the CUDA compute scratch buffer between target and MTP contexts** (−700 to −1,076 MiB, since they never execute GPU graphs simultaneously). That fits `-ub 4096` + MTP + C4a staging + GPU `blk.40` experts (528 MiB) or 2–3 main expert layers (`416 MiB` each) inside the daytime VRAM budget.
+   - Probe load-time BF16 → FP16 conversion for the 67.5 MiB of `ple`/`indexer` weights to unlock SM75 FP16 Tensor Cores (guarded by [`kl_check.sh`](../bench/qwen4-speed/kl_check.sh)); verify zero per-token CUDA graph resets on the 30 DeltaNet layers on `up1213`.
+
+6. **C6 — Pi-tailored speculative decoding (hybrid `ngram-mod` + MTP depth 1):**
+   - Check zero-cost prompt-lookup n-gram matches first (high acceptance on copied identifiers/code spans from `read_file`, verifying 2–6 tokens cheaply with C2's multi-token AVX2 kernel), falling back to MTP depth 1.
+   - If VRAM allows (via C5), place `blk.40` experts (528 MiB) on GPU to eliminate MTP's ~4–5% prefill tax and cut draft latency; if kept on CPU, testing `k = 4` **only on `blk.40`** is 100% lossless (verified against the full `k = 8` target). Validate under real Pi sampling (`temp=1.0`, thinking on, A1).
+
+7. **C7 — Multi-turn Pi UX & 32 GB RAM stability:**
+   - **Preventive readahead hygiene (`POSIX_FADV_RANDOM` / `MADV_RANDOM`):** Telemetry in `samples.jsonl` on `/dev/sda1` (WD Blue 1 TB SATA SSD `WDC WDS100T2B0A`; system disk `/dev/nvme0n1` is a 512 GB Toshiba NVMe `KBG30ZMS512G`) shows `--lazy-mode auto` reads the 11.52 GB `IQ4_NL` n-gram shard via page-cached file reads rather than mmap faults (`u-sustain-t6` cold: `455 MiB` read at `0.8 MiB/s`, `d_majflt = 2`, ~28× read amplification over ~16 MiB of actual rows; warm `u-sustain-t4`: `46 MiB`, `d_majflt = 0`; `u-mtp1-ub2048-nc40`: `420 MiB` across 4 workloads at `0.2–3.0 MiB/s`, `d_majflt = 0`, `max_psi = 0.0`). Not an active bottleneck today, but calling `posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM)` (and `MADV_RANDOM` if mmapped) on lazy shards prevents hours-long Pi sessions from accumulating page-cache bloat and evicting the 20.5 GB shard-1 experts back to disk.
+   - Verify 100% prefix-cache reuse and `--cache-ram` recurrent checkpoints (only 63.09 MiB per checkpoint for all 30 DeltaNet layers) across live Pi tool turns (A2), and probe `reasoning_effort=low` vs `high` on pibench (A3).
+   - **Checked and skipped (2026-12-13):** `engram-BF16` (40.96 GB: identical `0.0352` mean KLD to `engram-Q8_0` in Unsloth's table, +19.2 GB wasted on a 93%-full drive), `engram-Q8_0` (21.76 GB: only `-0.0023` KLD over `IQ4_NL`'s `0.0375` on `UD-Q4_K_XL`, skipped on `UD-IQ4_XS` which already hits 17/18 on pibench), and looped middle layers (`Adaptive-Looped-Qwen4-35B-A3B`: 1.37×–1.8× slower, no GGUF, flat/worse on coding & tool benchmarks; see [up-next.md](up-next.md)).
+
+#### Diagnostic probes to run before writing C++/CUDA code (15 min each)
+
+Run these in order before committing to custom C++/CUDA patches. Every requirement below reflects this laptop's verified state (`perf_event_paranoid = 4`, `nsys` not installed on `$PATH`/`/usr/local/cuda`, `smbios-thermal-ctl` / `nvidia-smi` / `perf` installed, `scripts/llm` requires `MemAvailable ≥ model size + 3 GiB ≈ 23.5 GB`).
+
+| Probe | Needs root? | VRAM needed | RAM needed | Close Chrome? |
+|---|---|---:|---:|---|
+| **P1a** (diagnose/unlock 885 MHz clock on tiny CUDA load) | Yes | <0.2 GB | <0.1 GB | **No** |
+| **P1b** (verify clock unlock + CPU turbo cap on Qwen4 decode) | Yes | ~2.8 GB (`-c 512`, `NCMOE 40`) | ~20.5 GB | **Recommended** (RAM headroom) |
+| **P2** (GPU per-op breakdown + CPU dTLB profile) | CPU `perf`: yes (`paranoid=4`); GPU eval-callback: no | ~2.8 GB (`-c 512`) or ~5.0–5.5 GB (64K + MTP1) | ~20.5–21 GB | **Yes** (VRAM + clean noise) |
+| **P3** (live Pi multi-turn trace: 64K + MTP1 + `--mmproj` + thinking) | No | ~5.0–5.8 GB | ~21.5+ GB (`llm` guard ~23.5 GB) | **Yes** |
+
+- **P1a — Diagnose and unlock the 885 MHz GPU clamp (no model load, Chrome can stay open):**
+  1. Run the read-only baseline [`root_readonly.sh`](../bench/qwen4-speed/root_readonly.sh) (`dmidecode -t memory`, `smbios-thermal-ctl -i`, `smbios-thermal-ctl -g`) and record the original thermal mode.
+  2. Run a tiny 5-second CUDA FP16 GEMM load (<200 MiB VRAM, e.g. `~/miniforge3/envs/local/bin/python -c 'import torch,time; a=torch.randn(4096,4096,device="cuda",dtype=torch.float16); t=time.time(); [a@a for _ in range(400)]; torch.cuda.synchronize(); print(time.time()-t)'`) while logging `nvidia-smi --query-gpu=clocks.sm,clocks.mem,power.draw,temperature.gpu,utilization.gpu,pstate,clocks_event_reasons.active --format=csv -lms 250`.
+  3. Test, one at a time, and revert cleanly afterwards:
+     - Dell firmware mode: `smbios-thermal-ctl --set-thermal-mode=performance` (revert to original mode afterwards).
+     - Locked GPU clocks: `nvidia-smi -lgc 885,1800` (revert with `nvidia-smi -rgc`).
+  4. **Decision:** If SM clock climbs to ~1,400–1,800 MHz under the tiny GEMM load, proceed directly to P1b. If it stays pinned at **885 MHz** even in `performance` mode + `-lgc`, the clamp is either NVIDIA OpenRM/GSP (`580.196.07`, `EnableGpuFirmware: 18`) P2 boost clamping on Turing Mobile (test switching to the proprietary kernel module with `NVreg_EnableGpuFirmware=0`, which needs a reboot) or an under-wattage AC adapter triggering `HW Power Braking`.
+
+- **P1b — Verify clock unlock + CPU shared-heatpipe balance on Qwen4 decode (close Chrome recommended):**
+  1. Using `../llama.cpp-qwen4-laptop/build/bin/llama-bench` (`-m ... -ngl 99 -fa on -ctk q8_0 -ctv q8_0 -p 0 -n 128 -r 3 -ncmoe 40 -t 6`, ~2.8 GB VRAM, ~20.5 GB RAM) or [`harness.py`](../bench/qwen4-speed/harness.py) `sustain` workload: compare decode tok/s and GPU/CPU temps at unlocked clocks vs 885 MHz.
+  2. Test capping CPU turbo (`echo 75 | sudo tee /sys/devices/system/cpu/intel_pstate/max_perf_pct`, revert to `100` afterwards) during a 10-minute `sustain` run to verify whether dropping CPU package temp from 100 °C to ~80–85 °C preserves CPU decode speed while letting the RTX 2070 Max-Q hold higher clocks continuously (target: ≥ +6% decode, GPU ≤ 87 °C, no throttle).
+
+- **P2 — Per-op GPU decode breakdown + CPU dTLB profile (close Chrome):**
+  1. **GPU op breakdown (no root, no `nsys` needed):** Because `nsys` is not installed and `RmProfilingAdminOnly=1` blocks `ncu` without root, time per-op CUDA intervals on `up1213` (+ MTP1) using a small throwaway CUDA-event eval callback in `llama-cli`/`llama-bench` (or install `nsys` from NVIDIA). Record ms/token for `output.weight` (398 MiB LM head, main + draft), `shexp` shared expert, `hc_*` hyper-connections, Gated DeltaNet, and sparse attention/indexer.
+  2. **CPU dTLB & IPC check (needs root because `perf_event_paranoid = 4`):** Run `sudo perf stat -e cycles,instructions,L1-dcache-load-misses,LLC-load-misses,dTLB-load-misses` around `llama-bench` (`-p 0 -n 128 -ncmoe 40 -t 6`) to measure the share of the 17.7 ms CPU expert phase spent on 4-level page-table walks vs AVX2 compute.
+  3. **Decision:** Quantifies C3's async overlap ceiling (`shexp` ms), rules Item #5 (`d2t`) in or out (`output.weight` draft ms > 5% of token?), and confirms whether 2 MiB huge pages (`MADV_HUGEPAGE`) matter alongside C2's repacked `IQ4_XS` AVX2 kernel.
+
+- **P3 — Live Pi multi-turn trace (no root, close Chrome):**
+  1. Start `QWEN4_LLAMA=../llama.cpp-qwen4-laptop CTX=65536 UBATCH=2048 NCMOE=38 EXTRA_ARGS="--spec-type draft-mtp --spec-draft-n-max 1 -ot blk\.40\.ffn_.*_exps=CPU" scripts/llm qwen4` (with the default 0.9 GB CPU `--mmproj` loaded, checking peak VRAM and RAM RSS ≤ 21 GB, and testing `-ub 4096` + MTP1 VRAM fit at 64K).
+  2. Run a real 5+ turn Pi coding session (reading files, editing code, running tests, plus one image turn) and inspect `llama-server` logs for:
+     - `cache_n` vs `prompt_n` on turns 2+ (confirming near-100% prefix reuse across Qwen4's 30 recurrent DeltaNet layers with `preserve_thinking: true`);
+     - real MTP draft acceptance and end-to-end wall time under thinking-mode sampling (`temp=1.0`, `top_p=0.95`, `top_k=20`) vs greedy non-thinking;
+     - clean multimodal execution with MTP enabled (no crash or OOM).
+  3. Probe `reasoning_effort=low` vs `high` on [`pibench.md`](pibench.md) (pass rate, hidden tests, median wall time, output tokens) to check whether mapping Pi's default `medium` to `low` in [`config/pi-provider.json`](../config/pi-provider.json) gives an immediate wall-clock win without quality loss.
+
+#### Diagnostic probe results (2026-12-13, non-root; Chrome closed: 28.5 GiB RAM / 7.1 GiB VRAM free)
+
+All non-root probes ran on `../llama.cpp-qwen4-laptop` (`e91b23f4a`, upstream `b344b48b1` + loader probe). Root-only steps (`root_readonly.sh`, `smbios-thermal-ctl`, `nvidia-smi -lgc`, CPU `max_perf_pct=75`, `sudo perf stat`) remain queued (`peekexec` timed out while user was away).
+
+- **P1a (non-root) — The RTX 2070 Max-Q CAN boost to 1,605–1,815 MHz right now (zero root, zero driver change):**
+  - Tiny FP16 CUDA GEMM (`4096^3`, <200 MiB VRAM): boosted immediately to `1,260–1,800 MHz` at `77 W` (`P0`, `18.7 TFLOPS`). Bursty 0.5 ms GPU / 0.5 ms sleep (40% util) held `1,605 MHz` (`63.5 W`); steady GPU + 6-core 100% CPU burn still held `1,215–1,290 MHz` (`77–78 W`).
+  - `llama-bench` (`NCMOE 40`, no MTP, `-t 6`): GPU boosted to **`1,575–1,800 MHz`** (`60–72 W`, `P0`, util `39–40%`), jumping decode to **`29.59 ± 0.34 tok/s`** (vs `24.62 tok/s` at `885 MHz` with `NCMOE 38` last night!). Over consecutive warm runs without cool-down, median SM clock drifted from `1,755 → 1,305–1,365 MHz` (GPU `75–80 °C`), confirming shared-heatpipe soak — why P1b's CPU `max_perf_pct=75` root check still matters. Why all 27 runs on 2026-12-12 stayed clamped at `885 MHz` (same boot, no reboot since Dec 12 08:23) remains to be verified with `root_readonly.sh`.
+- **A5 / C4c — `GGML_OP_OFFLOAD_MIN_BATCH` short-turn crossover measured (`llama-bench`, `NCMOE 40`, `-t 6`, r=2):**
+  - `pp32`: **841.8 → 351.7 ms (2.39× faster)**; `pp64`: **1,078.0 → 607.9 ms (1.77× faster)**; `pp128`: **1,295.2 → 1,075.3 ms (1.20× faster)**; `pp256`: GPU wins (`1,583.3` vs `2,008.8 ms`). **Optimal threshold ≈ `192` tokens** (zero-code env var in [`scripts/run-qwen.sh`](../scripts/run-qwen.sh)).
+- **A4 + P3 — Combined 64K + `-ub 4096` + MTP1 + `NCMOE 40` + `GGML_OP_OFFLOAD_MIN_BATCH=192` + `--mmproj` live 5-turn Pi simulation (`/v1/chat/completions`, `temp=1.0`, thinking ON `high` & `low` + image turn):**
+  - **Speed:** Tool-call / code decode **`28.1–32.5 tok/s`** (`+70–85%` over `sync1204` baseline); 14.6K code prefill **`640–669 tok/s`** (`2.4×` faster); 5.3K tool result **`9.9–10.3 s`** (`515–536 tok/s`); 36–37-token short Pi turns **`0.71–0.75 s` TTFT** (`~4×` faster).
+  - **DeltaNet prefix-cache reuse (A2): 100.0% across all 5 turns** (`cache_n`: `0 → 325 → 15,307 → 15,376 → 21,046`; zero re-prefills with `preserve_thinking` and tool calls).
+  - **MTP depth 1 at `temp=1.0` + thinking ON (A1): holds strongly** — `93–100%` on tool calls, `82–91%` on code analysis, `73–74%` on prose, `76.7%` on vision (`28.8 tok/s`). Multimodal image turn (`docs/image-generation-samples.jpg`, 2,104 prompt tokens) ran cleanly with MTP1 enabled (no crash).
+  - **VRAM & RAM guardrails:** Startup `5,625 MiB` server VRAM (`+1,338 MiB` for MTP1 at `-ub 4096` vs `u-ub4096-nc40-c64k`'s `4,287 MiB`, validating **C5**'s shared MTP compute buffer), peak **`5,825 MiB` server** (`6,309 MiB` total with 484 MiB desktop — fits daytime 8 GB without GPU-accelerated Chrome). Startup RSS `21,241 MiB`, peaking at **`24,950 MiB` (`24.4 GiB`)** during the 2,104-token CPU `--mmproj` image encode (watch RAM when sending large images!).
+  - **VRAM note on Chrome (`nvidia-smi -q -d PIDS`):** With Chrome open on X11 NVIDIA (`Disp.A: On`), Chrome + Xorg window pixmaps consumed `~2.5–3.2 GiB` VRAM (`Xorg 1,728 MiB`, `chrome --type=gpu-process 1,252 MiB`, `gnome-shell 342 MiB`), dropping to `484–516 MiB` total when Chrome closed.
+- **P2 (non-root) — Boosted-clock CPU/GPU split, upstream CUDA graphs, CPU `MUL_MAT_ID` batch scaling, and core pinning:**
+  - **Boosted `NCMOE` sweep (`1,755 MHz` median, `tg128`, r=2, `-t 6`):** `NCMOE 32` = **`33.27 ± 0.01 tok/s`** (`30.06 ms/tok`), `NCMOE 36` = `29.66 ± 2.74`, `NCMOE 40` = **`29.59 ± 0.34 tok/s`** (`33.80 ms/tok`). Slope = **`0.467 ms/layer`** → **`40` CPU layers ≈ `18.7 ms` (55%)**, **GPU + sync ≈ `15.1 ms` (45%)** (down from `24.5 ms` at `885 MHz`: **CPU is now the bigger half at boosted clocks!**).
+  - **Upstream `b344b48b1` CUDA graphs (`NCMOE 40`, `tg32`):** Still `5,529` nodes and `82` splits/token (`30` one-time DeltaNet warmup resets, `1,271` graph reuses).
+  - **CPU `MUL_MAT_ID` batch scaling (`test-backend-ops`, `m=768, k=2048, n_mats=128, n_used=8`):** At `n=1`: `q4_K` `119.7 µs` (`210.3 GFLOPS`) vs `iq4_xs` `153.5 µs` (`163.9 GFLOPS`). At **`n=4` and `n=8`**, efficiency **collapses for both**: `q4_K` drops to `141.0` / `138.3 GFLOPS` (`714` / `1,456 µs`) and `iq4_xs` drops to `139.7` / `131.3 GFLOPS` (`721` / `1,534 µs`) — confirming **C2** (repacked multi-token AVX2 `MUL_MAT_ID` for both `iq4_xs` and `q4_K`) is now the highest-leverage decode & MTP-verify patch.
+  - **Hard physical-core pinning (`taskset -c 0,1,2,3,4,5` at `NCMOE 40`):** Slower (`27.77 ± 0.45` vs `29.59 tok/s`, GPU also cooler/slower at `1,485 MHz` med + CUDA/OS thread contention on cores 0–5). Drop hard `taskset` pinning from C2.
 
 ### How long each item takes (estimate, 2026-12-13)
 
