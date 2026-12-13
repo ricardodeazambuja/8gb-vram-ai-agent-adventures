@@ -371,5 +371,46 @@ same("qwen4-speed stage 2.5: prose, 16K decode/prefill, 32K prefill/tool s, 48K 
       statistics.median(r["peak_vram_mib"] for r in _qs["stage2p5-default"])),
      (29.77, 32.12, 699.1, 686.08, 5.85, 33.29, 32.13, 5.94, 5731.0))
 
+# Stage 2.5 quality guardrails & Stage 3 C2 AVX2 (docs/qwen4-laptop-speed.md, docs/models/qwen4-35b-a3b.md)
+def _pb_stats(fn):
+    t = open(os.path.join(QS, "raw", fn)).read()
+    m1 = re.search(r"solved (\d+)/(\d+); hidden tests (\d+)/(\d+)", t)
+    m2 = re.search(r"median time ([\d.]+) min", t)
+    return (int(m1.group(1)), int(m1.group(2)), int(m1.group(3)), int(m1.group(4)), float(m2.group(1)))
+
+same("qwen4-speed stage 2.5 guardrails: pibench high / low (solved, attempts, hidden, total, med min)",
+     (_pb_stats("pibench-stage2p5-high.txt"), _pb_stats("pibench-stage2p5-low.txt")),
+     ((17, 18, 161, 162, 1.2), (18, 18, 162, 162, 1.1)))
+_v25 = [ln for ln in open(os.path.join(QS, "raw/vision-stage2p5.txt")) if ln.startswith("| qwen4-stage2p5 |")][0].split("|")
+same("qwen4-speed stage 2.5 guardrails: vision OCR, pixels as asked, overall, median time",
+     (_v25[2].strip(), _v25[3].strip(), _v25[7].strip(), _v25[8].strip()),
+     ("100%", "73%", "**100%**", "34 s"))
+
+_omp = open(os.path.join(QS, "raw/openmp-vs-threadpool-20261213.txt")).read()
+same("qwen4-speed stage 3: ABBA GGML_OPENMP=ON vs OFF (omp-p50 / noomp-p50 / noomp-p100 tok/s)",
+     tuple(float(re.search(rf"{k}\s+: decode=([\d.]+) tok/s", _omp).group(1)) for k in ("omp-p50", "noomp-p50", "noomp-p100")),
+     (28.33, 28.80, 29.08))
+_c2p = open(os.path.join(QS, "raw/c2-v4-mmid-perf-20261213.txt")).read()
+same("qwen4-speed stage 3 C2: MUL_MAT_ID unit tests + iq4_xs/q4_K n=1,4,32,64 us",
+     (re.search(r"(\d+/\d+) tests passed", _c2p).group(1),
+      tuple(float(re.search(rf"type_a={ty},type_b=f32,n_mats=128,n_used=8,b=0,m=768,n={n},k=2048.*?\s([\d.]+) us/run", _c2p).group(1))
+            for ty in ("iq4_xs", "q4_K") for n in (1, 4, 32, 64))),
+     ("162/162", (101.67, 673.62, 3430.61, 5566.39, 106.62, 703.40, 3540.29, 5609.94)))
+_c2a = open(os.path.join(QS, "raw/c2-abba-20261213.txt")).read().split("--- ABBA means ---")[1]
+same("qwen4-speed stage 3 C2: ABBA stock-omp / stock-noomp / c2-v4 (pp32, pp64, tg256)",
+     tuple(tuple(float(x) for x in re.search(rf"{k}\s+: pp32=\s*([\d.]+).*?pp64=\s*([\d.]+).*?tg256=\s*([\d.]+)", _c2a).groups())
+           for k in ("stock-omp", "stock-noomp", "c2-v4")),
+     ((86.53, 97.52, 26.22), (86.35, 99.26, 29.15), (95.45, 104.14, 29.64)))
+same("qwen4-speed stage 3 C2: KL CPU-path lossless check (PPL ratio, mean KLD, 99% KLD, same top %)",
+     qs_kl("stage3-c2"), (0.9919, 0.0447, 0.623, 94.2))
+same("qwen4-speed stage 3 C2: prose, 16K decode/prefill, 32K prefill/tool s, 48K t1/t2 decode & tool s, peak VRAM MiB",
+     (qs_median("stage3-c2", "prose_decode")[0],
+      qs_median("stage3-c2", "ctx16k_decode")[0], qs_median("stage3-c2", "ctx16k_prefill")[0],
+      qs_median("stage3-c2", "a32k_t1_prefill")[0], qs_median("stage3-c2", "a32k_t2_ttft_s")[0],
+      qs_median("stage3-c2", "a48k_t1_decode")[0], qs_median("stage3-c2", "a48k_t2_decode")[0],
+      qs_median("stage3-c2", "a48k_t2_ttft_s")[0],
+      statistics.median(r["peak_vram_mib"] for r in _qs["stage3-c2"])),
+     (32.94, 33.68, 698.81, 687.98, 6.03, 35.33, 34.01, 6.48, 5731.0))
+
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

@@ -14,7 +14,7 @@ server is up, it compares the commit in `/props` with the pin and prints a warni
 | Build | Checkout | Commit | Fork ref | Models | Build it |
 |---|---|---|---|---|---|
 | default | `../llama.cpp` | `d83966aea` | branch `adventures` | all but Qwen4 | `CUDA_VER=12.2 bash scripts/build-llama-cuda.sh` |
-| qwen4 | `../llama.cpp-qwen4-laptop` | `b344b48b1` | branch `qwen4-laptop` (stock upstream) | Qwen4 | see [getting-started.md](getting-started.md) |
+| qwen4 | `../llama.cpp-qwen4-laptop` | `2a2acdc4c` | local branch `qwen4-c2-avx2` (upstream `b344b48b1` + AVX2 `MUL_MAT_ID`, `GGML_OPENMP=OFF`) | Qwen4 | see [getting-started.md](getting-started.md) |
 
 The model files are pinned too, by revision and sha256, in `scripts/download-models.sh`.
 

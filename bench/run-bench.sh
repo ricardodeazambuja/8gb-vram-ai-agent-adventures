@@ -259,6 +259,7 @@ for key in $MODELS; do
   # low (and rejects the request otherwise); its card evaluates with high.
   THINK_ARGS=()
   [ "$key" = spark ] && THINK_ARGS=(--thinking high)
+  [ -n "${THINKING:-}" ] && THINK_ARGS=(--thinking "$THINKING")
   for rep in $(seq "$REPEATS"); do
     for task in $TASKS; do run_one "$key" "$mid" "$task" "$rep"; done
   done

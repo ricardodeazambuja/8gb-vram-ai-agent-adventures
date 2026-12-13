@@ -5,26 +5,28 @@ Read this file first on any restart.
 
 ## Now (2026-12-13)
 
-- **Stage 2.5 (zero-C++ defaults) implemented, verified, and committed:**
-  - `../llama.cpp-qwen4-laptop` at pure stock upstream `b344b48b1fd6c54eaaf976d1743f7f0459e5d196` (branch `qwen4-laptop`, `pin_check` green); Dell SMBIOS thermal mode set to **`Performance`**.
-  - `scripts/run-qwen.sh` defaults for `qwen4`: `CTX=65536`, `-ub 4096`, `NCMOE=40`, `MTP=1` (**`--spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`**, **`blk.40` MTP experts on GPU**), `GGML_OP_OFFLOAD_MIN_BATCH=192`; `CTX=131072` opt-in auto-steps `-ub 2048` (`6,289 MiB` total / `1,498 MiB` free at startup).
-  - Acceptance (`stage2p5-default`, 2 full runs, `greedy_check.py stage2p5-default --ref stage2-default`: **`all same`**, 8/8 identical):
-    - Prose decode: **29.77 tok/s** (+29.0% vs `base`)
-    - 16K decode / prefill: **32.12 / 699.10 tok/s** (+58.0% / 2.53×)
-    - 32K prefill / 3.5K tool: **686.08 tok/s / 5.85 s** (2.61× / −64.6%)
-    - 48K code decode (t1 / t2) / 3.5K tool: **33.29 / 32.13 tok/s** (+107.8% / +104.9%, 2.08×!) / **5.94 s** (−66.9%, 3.02× faster)
-    - Server VRAM peak: **5,265 MiB** (`5,731 MiB` total — **−538 MiB below `base`**, **−620 MiB below Stage 2**); GPU SM `1,530–1,545 MHz` med, max `73–74 °C`.
-- **Pre-Stage-3 validation suite completed (4 tests):**
-  - **C5 VRAM goal solved with zero C++:** `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0` reclaimed `~1,020 MiB` (`1,112 → 167 MiB` MTP compute, `160 → 85 MiB` draft KV), fitting `blk.40` (`528 MiB`) on GPU with `−560 MiB` net VRAM savings.
-  - **C2 CPU hotspots pinned (`perf record`):** Excluding OpenMP spin (`36.96%` `n=1`, `25.80%` `n=2`), **`ggml_vec_dot_iq4_xs_q8_K` (`47.01%`) + `ggml_vec_dot_q4_K_q8_K` (`22.95%`)** are **96%+ of all CPU matmul compute** (`quantize_row_q8_K < 0.5%`). ABBA proved both `--poll 0` (−8.7%) and `GOMP_SPINCOUNT=0` (−24.2%) hurt via CPU-gap → GPU-downclock; keep default spin and test `GGML_OPENMP=OFF` in Stage 3.
-  - **10-min `sustain` (`stage2p5-perf-sustain`, Dell `Performance`):** 33 turns (vs 26), **`28.72 tok/s`** median (+23.3%), zero 10-min fade (`29.16 → 28.72`), steady `1,290 MHz` GPU at `73–75 °C`, `3,109 MHz` CPU, `5,243 MiB` server VRAM peak.
+- **Stage 2.5 quality guardrails PASSED (on stock upstream `b344b48b1`, Dell `Performance`, sealed Docker firewall):**
+  - **`pibench` `high`** (`raw/pibench-stage2p5-high.txt`): **17/18 solved**, **161/162 hidden tests (99%)**, median **1.2 min** (−25% vs `1.6 min` on 2026-12-04), 0 timeouts, 0 API errors, 178 tool calls, 3.1K thinking chars/job, peak ctx `24,929` (only miss: `login-goodreads r1` 2/3).
+  - **`pibench` `low`** (`raw/pibench-stage2p5-low.txt`): **18/18 solved**, **162/162 hidden tests (100%)**, median **1.1 min**, total batch **32% faster** (`24.5` vs `36.0 min`), 0 timeouts, 0 API errors, 135 tool calls, 19 tool errors (vs 27), 1.5K thinking chars/job, peak ctx `13,886`.
+  - **Vision probe** (`raw/vision-stage2p5.txt`, `vision_stage2p5.py`): **100% overall** any format (OCR 100%, Understanding 100%, CAD 100%, Boxes 100% any format / 73% pixels as asked; median **34 s** vs `37 s`, 414 tok).
+- **Stage 3 — C2 Coffee Lake AVX2 `MUL_MAT_ID` + `GGML_OPENMP=OFF` implemented, verified, and pinned:**
+  - `../llama.cpp-qwen4-laptop` on local branch **`qwen4-c2-avx2`** at commit **`2a2acdc4c294cd1874991202223340e070567c20`** (3 files, `+358/-1` on top of upstream `b344b48b1`), built with `-DGGML_OPENMP=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DGGML_NATIVE=ON`, pinned in `config/llama-builds.conf` (`scripts/llm qwen4` `pin_check` green).
+  - **In-place zero-repack design:** Works directly on mmapped `CPU_Mapped` `block_iq4_xs` and `block_q4_K` experts (0 extra RAM, preserves full ~700 tok/s CUDA `-ub 4096` prefill). Combines `NR=1` sequential DRAM stream per core for `M=1` (256-bit `vpshufb`, 7-op vectorized 8-scale decode, hoisted `Q4_K` `q8s`), compile-time specialized zero-spill `M=2,3,4` multi-token kernels, and `chunk_size=64` for `nr1<=4`.
+  - **Correctness & lossless KL guardrail:**
+    - `test-backend-ops test -o MUL_MAT_ID -b CPU -p "type_a=(iq4_xs|q4_K)"`: **162/162 passed**.
+    - `kl_check.sh stage3-c2` (`raw/kl-stage3-c2.txt`, 100% CPU path `-ncmoe 40 -b 64 -ub 64`, `GGML_OP_OFFLOAD_MIN_BATCH=192`, 16,384 tokens vs `base.kld`): **`PPL(Q)/PPL(base) = 0.9919 ± 0.0047`**, **`mean KLD = 0.0447 ± 0.0015`** (on the `0.040–0.041` FP noise floor of `base-ub512`/`up1213`), `99% KLD = 0.623`, **`same top = 94.2%`**.
+  - **ABBA `llama-bench` (`raw/c2-abba-20261213.txt`, Dell `Performance`, `NCMOE 40`):**
+    - `stock-omp` → `stock-noomp` → **`c2-v4`**: `pp32` `86.53 → 86.35 → 95.45` (**+10.3%**), `pp64` `97.52 → 99.26 → 104.14` (**+6.8%**), `tg256` `26.22 → 29.15 → 29.64` (**+13.0%** vs `stock-omp`, GPU SM `1,358 → 1,590 → 1,628 MHz`).
+  - **Acceptance (`stage3-c2`, 2 full runs, `greedy_check.py stage3-c2 --ref stage3-c2`: `all same`, `llama_commit=2a2acdc4c`, `dirty=False`):**
+    - Prose decode / short-turn TTFT: **`32.94 tok/s`** (**+10.6%** vs Stage 2.5, **+42.8%** vs `base`; peak prompt `36.20 tok/s`) / **`507.3 ms`** (**−11.1%** vs Stage 2.5, **2.28×** faster than `base`)
+    - 16K decode / prefill: **`33.68 / 698.81 tok/s`** (**+4.9%** decode vs Stage 2.5, **+65.7%** / **2.53×** vs `base`)
+    - 32K prefill / 3.6K tool: **`687.98 tok/s / 6.03 s`** (`t1` decode `35.41`, `t2` `34.39 tok/s`)
+    - 48K code decode (512 tok, t1 / t2) / tool: **`35.33 / 34.01 tok/s`** (**+6.1% / +5.9%** vs Stage 2.5, **+120.5% / +116.9% = 2.21× / 2.17× vs `base`!**) / **`6.48 s`** on `4,010` tok (`618.8 tok/s`, **+5.1%** per-token vs Stage 2.5's `588.7 tok/s`)
+    - Peak VRAM: **`5,265 MiB` server (`5,731 MiB` total)** — zero extra RAM or VRAM; GPU SM **`1,560–1,598 MHz`** med (up from `1,530–1,545 MHz` in Stage 2.5), max `76–77 °C`.
 - Numbers: `python3 bench/check_numbers.py` and `python3 utils/check_docs.py` both pass.
 - Downloads: ~196 GiB of superseded/unused models deleted on 2026-12-13 (disk 268 GiB free, 71% used on `/dev/sda1`); `UD-IQ4_XS` (both shards) and `mmproj-F16.gguf` remain intact.
 
-## Next / waiting on the user
+## Next / optional follow-ups (waiting on the user)
 
-- **Stage 2.5 guardrails:** Full `pibench` (`high` vs `low` thinking) and vision probe on the new defaults.
-- **Stage 3 (custom C++/AVX2 — starting directly at C2, C5 C++ skipped!):**
-  1. Quick A/B of `GGML_OPENMP=OFF` (native `ggml_threadpool` spin-polling vs `libgomp` team entry/exit overhead).
-  2. **C2:** Coffee Lake AVX2 repacked + multi-token (`M=1,2,4`) `MUL_MAT_ID` for `ggml_vec_dot_iq4_xs_q8_K` (67% of matmul) and `ggml_vec_dot_q4_K_q8_K` (33% of matmul).
-  3. Only after C2: CUDA-event GPU op profile → decide on **C3** (async overlap) vs **C4a** (double-buffered PCIe prefill, now comfortably fitting in VRAM thanks to −560 MiB saved!).
+1. **Pi thinking-level default (`config/pi-provider.json`):** Decide whether to map Pi's default `medium` thinking level to `low` instead of `high` (since `pibench` `low` scored **18/18, 100%** in `1.1 min` median / 32% faster total batch with half the thinking tokens and context).
+2. **Stage 3 — C3 vs C4a decision:** Run a 5-min CUDA-event per-op GPU breakdown on `2a2acdc4c` (MTP1 + GPU `blk.40`) to decide whether **C3** (async CPU/GPU intra-layer overlap for `shexp` + pinned spin sync) or **C4a** (double-buffered PCIe H2D upload for prefill, fitting comfortably in the `~2 GiB` VRAM headroom) has higher ROI next.

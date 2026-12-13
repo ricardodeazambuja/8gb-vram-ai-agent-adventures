@@ -7,11 +7,11 @@
 > | On disk | 32 GB in two shards (`UD-IQ4_XS`: 20.5 GB model + 11.5 GB n-gram table, read from disk on demand) + 0.9 GB vision projector |
 > | Where it lives | All 40 main layers' experts (`NCMOE 40`) in RAM, n-gram table on disk, **`blk.40` MTP experts + everything else on GPU** (`--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`); ~21 GB RAM |
 > | Context | **64K** default (`CTX=131072` for 128K opt-in; the model does 1M) |
-> | Generation | **30–33 tok/s** (`b344b48b1` + MTP depth 1 on GPU, 2026-12-13; 25.3 tok/s on 2026-12-04 build) |
-> | Prompt processing | **686–699 tok/s** (16K–32K at `-ub 4096`; 273 tok/s on 2026-12-04 build); **5.9 s** for a 3.5K tool result |
+> | Generation | **33–35 tok/s** (`qwen4-c2-avx2` `2a2acdc4c`, `GGML_OPENMP=OFF` + MTP depth 1 on GPU, 2026-12-13; 30–33 tok/s stock `b344b48b1`; 25.3 tok/s on 2026-12-04 build) |
+> | Prompt processing | **688–699 tok/s** (16K–32K at `-ub 4096`; 273 tok/s on 2026-12-04 build); **~6.0 s** for a 3.5K tool result; **0.51 s** short Pi turn |
 > | Code check | correct, 0/500 wrong, 991 tokens |
-> | [pibench](../pibench.md) | **17/18** solved (99% of hidden tests), **1.6 min** median per run |
-> | [Vision probe](../vision-probe.md) | **97%**: OCR, understanding and CAD perfect; boxes 89%, and 78% in pixels as asked (Qwen3.6: 7%) |
+> | [pibench](../pibench.md) | **17/18** solved (`high`, 99% hidden tests, **1.2 min** median on Stage 2.5; 1.6 min on 2026-12-04); **18/18** (`low`, 100%, **1.1 min** median) |
+> | [Vision probe](../vision-probe.md) | **100%** any format on Stage 2.5 (**34 s** median; 73% pixels as asked); **97%** on 2026-12-04 (78% pixels, 37 s) |
 > | [Security audit](../security.md) | clean |
 > | Launch | `scripts/llm qwen4` (needs a second, newer llama.cpp build: see Install & run) |
 
@@ -51,7 +51,7 @@ It needs about **21 GB of free RAM**: close the browser first.
 
 ## Install & run
 
-It needs llama.cpp with upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures-sync-2026-11-08`) doesn't have. Qwen4 runs from a stock upstream checkout in `../llama.cpp-qwen4-laptop/build/` (pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points.
+It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures-sync-2026-11-08`) doesn't have. On this laptop Qwen4 runs from `../llama.cpp-qwen4-laptop/build/` on local branch `qwen4-c2-avx2` (`2a2acdc4c`: upstream `b344b48b1` + in-place AVX2 `IQ4_XS`/`Q4_K` `MUL_MAT_ID` kernels, built with `-DGGML_OPENMP=OFF`, pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points. Stock upstream `b344b48b1` also works out of the box (~30–33 tok/s).
 
 ```bash
 # 0. A stock upstream llama.cpp build for Qwen4, next to this repo
@@ -86,7 +86,8 @@ All on the laptop (RTX 2070 Max-Q 8 GB, 32 GB RAM), 128K context, q8_0 KV, 2026-
 
 | Setup | Decode | Prompt (16K tokens) | VRAM |
 |---|---:|---:|---|
-| **Current default (2026-12-13, `b344b48b1`, 64K, `-ub 4096`, `NCMOE 40`, MTP 1 `blk.40` GPU + `-dub 256`, `offload=192`)** | **29.8 prose / 33.3 code (48K)** | **699 tok/s** (3.5K tool: **5.9 s**) | **5.3 GB server** (~6.9 GB daytime) |
+| **Current default (2026-12-13, `2a2acdc4c` `qwen4-c2-avx2`, `GGML_OPENMP=OFF`, 64K, `-ub 4096`, `NCMOE 40`, MTP 1 `blk.40` GPU + `-dub 256`, `offload=192`)** | **32.9 prose / 35.3 code (48K)** | **699 tok/s** (3.5K tool: **6.0 s**, short turn: **0.51 s**) | **5.3 GB server** (~5.7 GB total, desktop quiet) |
+| Stage 2.5 stock upstream (2026-12-13, `b344b48b1`, same flags) | 29.8 prose / 33.3 code (48K) | 699 tok/s (3.5K tool: 5.9 s) | 5.3 GB server |
 | Initial 2026-12-04 default (static, `NCMOE 38`, `-ub 1024`, 128K) | **25.3 tok/s** | **273 tok/s** | own peak 7356 MiB with the desktop |
 | Expert cache 1100 MiB, max batch 128 (same VRAM, 2026-12-04) | 25.5 tok/s | 159 tok/s | |
 | MTP draft depth 1 (`NCMOE 39`, MTP experts on CPU, 2026-12-04) | 24.7 tok/s | 246 tok/s | 7321 MiB |
@@ -101,12 +102,13 @@ Full 2026-12-13 speed investigation and acceptance runs: [`docs/qwen4-laptop-spe
   depth ≥ 2) is why we tried only depth 1.
 - **Code check** ([`qwen-codecheck.py`](../../scripts/qwen-codecheck.py), sandboxed): doctests pass, 0/500 random
   inputs wrong, 991 tokens at 27.9 tok/s.
-- **[Vision probe](../vision-probe.md)** (through `scripts/llm qwen4`, projector on the CPU): **97%**. OCR, understanding and
-  CAD 100%; boxes 89% in any format and **78% in pixels as asked**, where Qwen3.6 gives normalized 0–1000 boxes
-  (7% as asked). Median 37 s and 380 tokens an image (Qwen3.6: 43 s, 445).
+- **[Vision probe](../vision-probe.md)** (through `scripts/llm qwen4`, projector on the CPU): **97%** on 2026-12-04 (OCR, understanding and
+  CAD 100%; boxes 89% in any format and **78% in pixels as asked**, median 37 s and 380 tokens; Qwen3.6: 7% pixels, 43 s, 445 tok).
+  Re-verified on Stage 2.5 defaults (2026-12-13, [`vision-stage2p5.txt`](../../bench/qwen4-speed/raw/vision-stage2p5.txt)): **100%** overall in any format (OCR, understanding, CAD, boxes all 100%; 73% pixels as asked; median **34 s**, 414 tokens).
   Since 2026-12-05 the projector loads by default. Loading it costs no VRAM or decode speed (6131 vs 6129 MiB,
   27.0 vs 27.2 tok/s), and without it an image from pi ended the turn with a 500 ([`bench/qwen4/vision-default/`](../../bench/qwen4/vision-default/)).
-- **pibench:** 17/18, 99% of hidden tests; median 1.6 min and 1,774 output tokens a run (Qwen3.6: 3.4 min, 3,480).
+- **pibench:** 17/18, 99% of hidden tests; median 1.6 min and 1,774 output tokens a run on 2026-12-04 (Qwen3.6: 3.4 min, 3,480).
+  Re-verified on Stage 2.5 defaults (2026-12-13): **`high`** ([`pibench-stage2p5-high.txt`](../../bench/qwen4-speed/raw/pibench-stage2p5-high.txt)) held **17/18** (161/162 hidden tests, 99%) with median time down 25% to **1.2 min** (0 timeouts, 0 API errors); **`low`** ([`pibench-stage2p5-low.txt`](../../bench/qwen4-speed/raw/pibench-stage2p5-low.txt)) hit **18/18** (162/162, **100%**) in **1.1 min** median (total batch 32% faster: 24.5 vs 36.0 min, half the thinking chars and peak context).
 
 ## How it behaves
 
@@ -167,8 +169,8 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 | `CTX` | 65536 | 64K Pi default; set `CTX=131072` for 128K opt-in (auto-steps `BATCH`/`UBATCH` to `2048`) |
 | `NCMOE` | 40 | All 40 main expert layers on CPU; frees VRAM for `-ub 4096` + MTP depth 1 |
 | `UBATCH` | 4096 | Auto-steps to `2048` when `CTX > 65536` |
-| `MTP` | 1 | Depth-1 speculative decoding with `blk.40` experts on CPU (`MTP=0` disables) |
+| `MTP` | 1 | Depth-1 speculative decoding with `blk.40` MTP experts on GPU + `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0` (`MTP=0` disables) |
 | `GGML_OP_OFFLOAD_MIN_BATCH` | 192 | Keeps short turns (<192 tokens) on CPU (2.4× faster `pp32`, 1.8× faster `pp64`) |
 | `KVQUANT` | q8_0 | 64K = ~853 MiB (KV + indexer), 128K = ~1,705 MiB |
-| `QWEN4_LLAMA` | `../llama.cpp-qwen4-laptop` | stock upstream `b344b48b1` tree (`config/llama-builds.conf`) |
+| `QWEN4_LLAMA` | `../llama.cpp-qwen4-laptop` | local `qwen4-c2-avx2` (`2a2acdc4c`, `GGML_OPENMP=OFF`) on upstream `b344b48b1` (`config/llama-builds.conf`) |
 | `EXTRA_ARGS` | | extra flags passed through to `llama-server` |
