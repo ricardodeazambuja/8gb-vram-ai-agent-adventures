@@ -388,6 +388,29 @@ Written from phases 1–4: the ideas that survived, in order, each with its patc
 the expected gain, the acceptance test (phase 0 metrics + guardrails), and how it lands (`patches/`, model
 page, launcher defaults). Then the user decides what to build.
 
+### The plan (2026-12-13)
+
+Not built: this is the list to choose from. Gains are against our build's phase 0 numbers (`base`), measured in
+phase 4 unless marked "estimate". "Guardrails" below means: the KL check ([`kl_check.sh`](../bench/qwen4-speed/kl_check.sh))
+within the noise floor (mean KLD ≤ 0.05, same top token ≥ 94%); pibench Qwen4 ≥ 17/18 solved (the model page's
+result); the vision OCR check unchanged; a run filled to ~120K tokens by day without running out of VRAM;
+greedy text deterministic run to run.
+
+| # | Change | Scope | Expected gain | Acceptance test | Lossless |
+|---:|---|---|---|---|---|
+| 1 | **Run Qwen4 on current upstream** instead of `adventures-sync-2026-12-04` | a fork branch `qwen4-upstream` on upstream `b344b48b1` or newer, carrying only the patches Qwen4 needs (none so far: the launcher's Qwen4 flags all ran on stock upstream in phase 2); `QWEN4_LLAMA` default in `scripts/run-qwen.sh`; model page; `docs/reproduce.md` | code decode +29% at 32K, +41% at 48K; tool result −13% / −19%; prose +5% (noise) | harness `prose,ctx16k,agentic32k,agentic48k`, 2 runs, every metric within noise of `up1213` or better; guardrails (KL measured: 0.041) | at the noise floor |
+| 2 | **New Qwen4 defaults: `-ub 2048`, NCMOE 40, MTP depth 1** (needs #1) | `scripts/run-qwen.sh` `qwen4)` block; the launcher's MTP switch is dense-only today, so allow it for `qwen4` with `--spec-draft-n-max 1 -ot blk\.40\.ffn_.*_exps=CPU`; model page | measured together (`u-mtp1-ub2048-nc40`): code decode +51% at 32K and +67% at 48K, prose +11%, prefill +53%, tool result 16.5 → 9.9 s; ~7.4 GB by day | the same harness runs, 2 runs, ≥ 25 tok/s code decode at 48K and ≤ 11 s tool result; VRAM by day with the real desktop, filled to 120K; guardrails | yes (speculative decoding keeps the target's output; greedy text changes only as any batch change does) |
+| 3 | **Optional long-prompt profile: `-ub 4096`, NCMOE 40, 64K context** (needs #1) | a `QWEN4_PROFILE=prefill` (or `CTX=65536` + flags) in the launcher; model page | prefill 2.1×, tool result 16.5 → 7.0 s, 6.0 GB by day; not measured with MTP | as #2 at 64K, with MTP on; check whether NCMOE 38 fits (≈1 GB spare) | yes |
+| 4 | **GPU clock**: the GPU runs at 885 MHz of 2,100 at half its power limit | root: Dell thermal mode (`smbios-thermal-ctl`) or `nvidia-smi -lgc`; probe first (batched in `root_readonly.sh`, waiting for the user) | estimate +12% at 1.25× clock, +23% at 1.5× (phase 1 model) | 10-minute `sustain` run: decode +6% or more, GPU ≤ 87 °C, no throttle | yes |
+| 5 | **d2t draft vocabulary for `qwen4exp`** (on top of #2) | port upstream's d2t (#29143, qwen35 only) to `qwen4exp`, build the d2t tensor from token counts | estimate +2–4%: the draft's 248K-row LM head is ~1 ms of a ~37 ms token | as #2, acceptance rate within 2 points of the full head | yes |
+
+**Measured and dropped in phase 4:** k=4 and k=6 experts (perplexity +44% / +12%); MTP depth 2, with or without
+p-min (prose −8%, code below depth 1); Unsloth's Q8_0 MTP head and CodeMTP (no better acceptance, slower);
+fewer threads for heat (no loss over 10 minutes to begin with); `-ub 4096` at 128K (decode −8–14%).
+**Dropped in phase 1:** expert cache, `--poll`, `--repack`, CUDA graphs on/off, more than 3–6 threads, the n-gram
+table. **Not worth building:** a repacked AVX2 IQ4_XS kernel (the CPU experts already read at ~78% of the
+bandwidth with 6 threads, so the ceiling is small).
+
 ## Disk budget (guidance)
 
 Estimated 2026-12-12. Free then: 95 GB of 916 GB on the data disk (`backup`, repo and `models/`, 90% used),

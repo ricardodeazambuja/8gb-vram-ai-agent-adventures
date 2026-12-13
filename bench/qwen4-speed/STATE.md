@@ -8,11 +8,12 @@ Plan and results: [docs/qwen4-laptop-speed.md](../../docs/qwen4-laptop-speed.md)
 - Phase 4 done so far (committed, numbers in check_numbers.py): KL noise floor + upstream (same as floor);
   -ub 2048/4096 (+NCMOE 40, 64K); MTP depth 1/2 (+p-min); candidate profile u-mtp1-ub2048-nc40; k=4/k=6 (out:
   KLD 18x / 6.6x the floor); heat 10 min t6 vs t4 (no loss, no gain).
-- Phase 4 left: downloads running (`download-models.sh qwen4mtp qwen4codemtp qwen4iq3`, log
-  scratchpad/download2.log; no model loads until it ends) -> audit each GGUF, record in docs/security.md ->
-  probe Unsloth MTP head / CodeMTP head vs built-in head (acceptance, decode), UD-IQ3_XXS (speed + KL),
-  DFlash if time. GPU clock: needs root (nvidia-smi -lgc), batch for the user.
-- Then phase 5: implementation plan in the doc.
+- Phase 4 also done: other MTP heads (Unsloth Q8_0, CodeMTP: no gain; loader probe on branch
+  qwen4-laptop-mtp-shard, built into ../llama.cpp-qwen4-laptop/build; the probe acts only with an MTP --shard).
+- Phase 4 left: UD-IQ3_XXS download running (download3.log in the scratchpad; no model loads until it ends) ->
+  audit + security.md row -> speed (prose, agentic32k) + KL (kl_check.sh u-iq3 with MODEL=...). DFlash
+  (`--spec-type draft-dflash -md MTP/dflash-...gguf --spec-draft-n-max 4|8`) on prose + agentic32k.
+- Phase 5: drafted in the doc (5 items); fill in IQ3_XXS and DFlash, then the Status line -> phases 0-4 done.
 
 ## Findings (details in the doc)
 
