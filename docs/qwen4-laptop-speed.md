@@ -245,6 +245,29 @@ marked 75% and "not fully validated", no mobile TU106 has been reported, and par
 there. A third-party kernel module on the daily-use laptop is too much risk for no speed gain. Its one useful feature
 here, profiling without root, the stock driver already has as a module option (phase 1, 1.4).
 
+### Phase 3 result (2026-12-12)
+
+What the two repos did and why it worked there: [`bench/qwen4-speed/ideas-sources.md`](../bench/qwen4-speed/ideas-sources.md).
+The best case for each idea here comes from the phase 1 model: a 42.2 ms token = ~17.7 ms of CPU experts +
+~24.5 ms of everything else (~1.2 ms PCIe hops, the rest GPU work); prefill at `-ub 1024` = ~78% expert uploads.
+
+| Rank | Idea | Bottleneck it attacks | Best case here | Work | Lossless |
+|---:|---|---|---|---|---|
+| 1 | **Upstream build** (`b344b48b1`) | long-context attention, GPU kernel count | measured: +29–41% decode at 32–48K, −13–19% tool-result time | done, needs a KL check | numerics change |
+| 2 | **Bigger prefill batches**: `-ub 2048` (or 4096), paying for the compute buffer with NCMOE 40 (−2% decode in phase 1) or a smaller context | PCIe uploads | prefill +64% (`-ub 2048`), +141% (`-ub 4096`) | flags | yes |
+| 3 | **MTP depth 1 on the upstream build**, with `--spec-draft-p-min` and a better head (Unsloth Q8_0, CodeMTP) | per-token GPU cost, shared across 2 tokens | +11% to +42% by the model; measured −2% on the old build, so the draft step costs something the model misses | flags + downloads | yes (target's output) |
+| 4 | **k = 4 experts with the Eq. 4 rescale** ([up-next](up-next.md)) | CPU expert reads and compute | +27% | override + a small routing patch | **no** |
+| 5 | **GPU clock**: the GPU sits at 885 MHz of 2,100 | GPU work (~22 ms) | +12% at 1.25×, +23% at 1.5× | firmware thermal mode or locked clocks (root) | yes |
+| 6 | **UD-IQ3_XXS** (14.4 vs 17.7 GB of experts) | CPU expert reads | +8%, plus room for one more expert layer on the GPU | download + audit | **no** |
+| 7 | **Fewer threads for less heat**: 4–5 threads give the same speed as 6 | thermal throttling | only on long runs (phase 1.7) | flag | yes |
+| 8 | d2t draft vocabulary for `qwen4exp` | draft head cost | +2–7% on top of MTP if the LM head matters | port #29143 + build a d2t tensor | yes |
+| 9 | DFlash drafter (Unsloth Q8_0) | as MTP, more tokens per step | deep verify multiplies CPU expert reads; 880M measured it below MTP | download | batched verify is not bit-exact |
+| 10 | Repacked AVX2 kernel for the IQ4_XS gate/up experts | CPU compute per thread | small: the CPU half already reads at ~78% of bandwidth with 6 threads | patch (ggml-cpu) | yes |
+
+Ruled out by phase 1: the expert cache (no VRAM to make it large, and the CPU path is the faster one for single
+tokens), `--poll`, `--repack`, CUDA graphs (already on), more than 3–6 threads, and the n-gram table
+(~57 KB of page-cache reads per token, no major faults).
+
 ## Phase 4: cheap probes
 
 One probe per top idea, each a flag change or a small throwaway hack on a scratch branch, measured with the

@@ -1,37 +1,34 @@
 # Qwen4 laptop speed investigation: state
 
-Plan: [docs/qwen4-laptop-speed.md](../../docs/qwen4-laptop-speed.md). Read this file first on any restart.
+Plan and results: [docs/qwen4-laptop-speed.md](../../docs/qwen4-laptop-speed.md). Read this file first on any restart.
 
 ## Now
 
-- Phase: 0 (measurement harness), runs 2-3 of the baseline in progress
-- Next action: when 3 `base` runs are in the ledger, compute noise (`summarize.py --tags base`), write the
-  phase 0 section, add checks to `bench/check_numbers.py`, commit. Then phase 1: `phase1_sweep.sh` (no server
-  running), then build `../llama.cpp-qwen4-laptop` (branch `qwen4-laptop` = upstream `b344b48b1`) with `build.sh`.
+- Phases 0, 1, 2, 3: written up and committed (phase 1.7, heat over 10 min, still to run: `--workloads sustain`).
+- Phase 4 (probes), in this order. All on the upstream build unless said (`--env QWEN4_LLAMA=<abs path to
+  ../llama.cpp-qwen4-laptop>`, tag prefix `u-`):
+  1. Downloads running (`scripts/download-models.sh qwen4iq3 qwen4mtp qwen4codemtp`, log in the scratchpad).
+     Don't load a model until it ends. Then audit each new GGUF (`utils/audit-gguf.py`), record in docs/security.md.
+  2. KL check, upstream vs ours: `llama-perplexity` on both builds (both built), fixed text, base logits in the
+     scratchpad (~4 GB for 8K tokens).
+  3. Prefill: `-ub 2048` / `4096` with NCMOE 39/40 at 128K, and at 64K context; does it fit, what prefill.
+  4. MTP depth 1 (`--spec-type draft-mtp --spec-draft-n-max 1`, `--spec-draft-p-min`), built-in head vs Unsloth's
+     Q8_0 head (`--shard MTP/...`) vs CodeMTP (BF16, maybe quantize to Q8_0 with `llama-quantize`, built).
+  5. k=4 experts (`--override-kv qwen4exp.expert_used_count=int:4`), tool-less decode + a quality note (lossy).
+  6. UD-IQ3_XXS (lossy): decode, prefill, KL vs IQ4_XS.
+  7. Threads 4 vs 6 on the sustained run (heat).
+- Then phase 5: implementation plan in the doc.
 
-## Findings so far (raw evidence under raw/)
+## Findings (details in the doc)
 
-- RAM read bandwidth: best 37.5 GB/s at 5 threads, 22.9 at 1 thread (`raw/membw-*.txt`).
-- Routed experts read per token at NCMOE 38: 494 MiB (`raw/bytes_per_token-iq4xs-ncmoe38.txt`): ceiling
-  ~72 tok/s at 37.5 GB/s; measured 22-25 tok/s = ~31-35% of bandwidth. Not RAM-bound as assumed.
-- The CPU reaches 100 C (throttle point) within ~30 s of every workload (first baseline run). Throttle
-  counters added to the sampler from run 3 on.
-- CPU MUL_MAT_ID already reads a shared expert once per batch (16x16 blocking), but computes each token's dot
-  products separately. Expert gate/up are IQ4_XS (no repacked AVX2 kernel); down are Q4_K (repack exists).
-- Our build has `--draft-p-min`, `--spec-type draft-mtp|draft-dflash|draft-dflash2`, `--lazy-mode`,
-  `--ple`. Upstream since `df636cd87` (252 commits, `raw/upstream-since-df636cd87.txt`): Qwen4 MTP input
-  normalization fix #33778, d2t draft vocabulary for qwen35 MTP #29143, CUDA hc/GDN fusions, sparse FA decode
-  for q8_0 KV #33682. MTP depth >= 2 crash #33673 still open.
-- Ideas from the two repos: `ideas-sources.md`.
+- Decode not RAM-bound: ~18 ms CPU experts + ~24 ms GPU work per token; GPU at 885 MHz.
+- Prefill PCIe-bound (6.5 GB/s, ~18.8 GB of experts copied per ubatch).
+- Upstream b344b48b1: +29-41% long-context decode, -13-19% tool-result time; greedy text differs.
+- Unsloth replaced UD-IQ4_XS shard 1 after our pin (`513d029c...` -> `9ac1d6d2...` at rev 3260a77): not
+  investigated; our pinned file is what everything was measured on.
 
 ## Waiting on the user (root, via peekexec)
 
-- `dmidecode -t memory` (phase 1.1): timed out 2026-12-12 21:3x (user away). Not essential: measured
-  bandwidth (37.5 GB/s) points to dual-channel DDR4-2666 (42.7 GB/s peak). Retry when the user is back.
-- `perf` needs root (`perf_event_paranoid` = 4); batch with the above.
-
-## Open questions
-
-- No RAM temperature sensor (hwmon: coretemp, acpitz, pch_cannonlake, nvme).
-- No `nsys`; `ncu` needs root (`RmProfilingAdminOnly: 1`).
-- RAPL power limits: PL1 200 W, PL2 90 W (firmware): the limit is thermal, not power.
+- `root_readonly.sh` (dmidecode memory + Dell thermal mode, read-only): timed out twice (user asleep).
+- Locked GPU clocks (`nvidia-smi -lgc`) or a firmware thermal mode change: would need an OK, not asked yet.
+- `perf` (paranoid 4): not needed so far.
