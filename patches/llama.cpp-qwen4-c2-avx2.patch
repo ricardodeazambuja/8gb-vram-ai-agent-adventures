@@ -1,0 +1,708 @@
+From 2a2acdc4c294cd1874991202223340e070567c20 Mon Sep 17 00:00:00 2001
+From: ricardodeazambuja <ricardo.azambuja@gmail.com>
+Date: Sun, 13 Dec 2026 17:22:46 -0500
+Subject: [PATCH 1/2] ggml-cpu (x86 AVX2): add in-place multi-token (M=1..4)
+ IQ4_XS and Q4_K MUL_MAT_ID kernels and 64-row chunking for nr1<=4
+
+---
+ ggml/src/ggml-cpu/arch/x86/quants.c | 323 ++++++++++++++++++++++++++++
+ ggml/src/ggml-cpu/ggml-cpu.c        |  31 ++-
+ ggml/src/ggml-cpu/quants.h          |   5 +
+ 3 files changed, 358 insertions(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-cpu/arch/x86/quants.c b/ggml/src/ggml-cpu/arch/x86/quants.c
+index 72a75191f..f501aa6b2 100644
+--- a/ggml/src/ggml-cpu/arch/x86/quants.c
++++ b/ggml/src/ggml-cpu/arch/x86/quants.c
+@@ -4235,3 +4235,326 @@ void ggml_vec_dot_iq4_xs_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const v
+     ggml_vec_dot_iq4_xs_q8_K_generic(n, s, bs, vx, bx, vy, by, nrc);
+ #endif
+ }
++
++#if defined(__AVX2__)
++
++static inline float hsum_float_4(const __m128 x) {
++    __m128 r = _mm_add_ps(x, _mm_movehl_ps(x, x));
++    r = _mm_add_ss(r, _mm_movehdup_ps(r));
++    return _mm_cvtss_f32(r);
++}
++
++static inline __m256i decode_iq4_xs_scales_256(const block_iq4_xs * GGML_RESTRICT blk) {
++    uint32_t sl;
++    memcpy(&sl, blk->scales_l, sizeof(sl));
++    const __m128i shuf_sl = _mm_setr_epi8(0, -1, 0, -1, 1, -1, 1, -1, 2, -1, 2, -1, 3, -1, 3, -1);
++    const __m128i raw     = _mm_shuffle_epi8(_mm_set1_epi32((int) sl), shuf_sl);
++    const __m128i evens   = _mm_and_si128(raw, _mm_set1_epi32(0x0000000F));
++    const __m128i odds    = _mm_and_si128(_mm_srli_epi16(raw, 4), _mm_set1_epi32(0x000F0000));
++    const __m128i s_lo8   = _mm_or_si128(evens, odds);
++
++    const __m128i vsh     = _mm_set1_epi16((short) blk->scales_h);
++    const __m128i sh_mul  = _mm_setr_epi16((short) 0x4000, 0x1000, 0x0400, 0x0100, 0x0040, 0x0010, 0x0004, 0x0001);
++    const __m128i s_hi8   = _mm_and_si128(_mm_srli_epi16(_mm_mullo_epi16(vsh, sh_mul), 10), _mm_set1_epi16(0x0030));
++    const __m128i vsc8    = _mm_sub_epi16(_mm_or_si128(s_lo8, s_hi8), _mm_set1_epi16(32));
++    return _mm256_broadcastsi128_si256(vsc8);
++}
++
++static inline __m256i get_scale_shuffle_iq4xs(int k) {
++    static const uint8_t k_shuf[128] = {
++         0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1,     2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3,
++         4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5,     6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7,
++         8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9,    10,11,10,11,10,11,10,11,10,11,10,11,10,11,10,11,
++        12,13,12,13,12,13,12,13,12,13,12,13,12,13,12,13,    14,15,14,15,14,15,14,15,14,15,14,15,14,15,14,15,
++    };
++    return _mm256_loadu_si256((const __m256i *) k_shuf + k);
++}
++
++void ggml_vec_dot_iq4_xs_q8_K_multi(
++    int n, int64_t nr0, int M,
++    const char * GGML_RESTRICT src0_rows, size_t nb01,
++    const void * const * ys,
++    float * const * dsts) {
++
++    assert(n % QK_K == 0);
++    assert(M >= 1 && M <= 4);
++    const int nb = n / QK_K;
++
++    if (nb > 32) {
++        for (int t = 0; t < M; ++t) {
++            for (int64_t r = 0; r < nr0; ++r) {
++                ggml_vec_dot_iq4_xs_q8_K(n, &dsts[t][r], 0, src0_rows + r * nb01, 0, ys[t], 0, 1);
++            }
++        }
++        return;
++    }
++
++    // Pre-permute q8_K once per (nr0, M) chunk so each 32-byte qs load maps to two 256-bit vpshufb
++    // with zero vinserti128. Fast path for M==1 uses only 1 row (1 DRAM stream/core, 0 spills).
++    const __m128i values128 = _mm_loadu_si128((const __m128i *) kvalues_iq4nl);
++    const __m256i values256 = _mm256_broadcastsi128_si256(values128);
++    const __m256i m4b       = _mm256_set1_epi8(0x0f);
++
++    if (M == 1) {
++        _Alignas(32) int8_t q8_perm0[32 * QK_K];
++        float dy0[32];
++        const block_q8_K * y = (const block_q8_K *) ys[0];
++        for (int ibl = 0; ibl < nb; ++ibl) {
++            dy0[ibl] = y[ibl].d;
++            const int8_t * src_q = y[ibl].qs;
++            for (int k = 0; k < 4; ++k) {
++                const __m128i a0 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k +  0));
++                const __m128i a1 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k + 16));
++                const __m128i b0 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k + 32));
++                const __m128i b1 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k + 48));
++                _mm256_store_si256((__m256i *) (q8_perm0 + ibl * QK_K + 64 * k +  0), MM256_SET_M128I(b0, a0));
++                _mm256_store_si256((__m256i *) (q8_perm0 + ibl * QK_K + 64 * k + 32), MM256_SET_M128I(b1, a1));
++            }
++        }
++        float * d0 = dsts[0];
++        for (int64_t r = 0; r < nr0; ++r) {
++            const block_iq4_xs * GGML_RESTRICT x0 = (const block_iq4_xs *) (src0_rows + r * nb01);
++            __m256 acc0 = _mm256_setzero_ps();
++            for (int ibl = 0; ibl < nb; ++ibl) {
++                const __m256i vsc0 = decode_iq4_xs_scales_256(&x0[ibl]);
++                const uint8_t * qs0 = x0[ibl].qs;
++                const int8_t  * qp  = q8_perm0 + ibl * QK_K;
++                __m256i sumi0 = _mm256_setzero_si256();
++                __m256i sumi1 = _mm256_setzero_si256();
++                for (int k = 0; k < 4; ++k) {
++                    const __m256i q8_lo = _mm256_load_si256((const __m256i *) (qp + 64 * k +  0));
++                    const __m256i q8_hi = _mm256_load_si256((const __m256i *) (qp + 64 * k + 32));
++                    const __m256i q4_0  = _mm256_loadu_si256((const __m256i *) (qs0 + 32 * k));
++                    const __m256i w0_lo = _mm256_shuffle_epi8(values256, _mm256_and_si256(q4_0, m4b));
++                    const __m256i w0_hi = _mm256_shuffle_epi8(values256, _mm256_and_si256(_mm256_srli_epi16(q4_0, 4), m4b));
++                    const __m256i vls0  = _mm256_shuffle_epi8(vsc0, get_scale_shuffle_iq4xs(k));
++                    sumi0 = _mm256_add_epi32(sumi0, _mm256_madd_epi16(mul_add_epi8(w0_lo, q8_lo), vls0));
++                    sumi1 = _mm256_add_epi32(sumi1, _mm256_madd_epi16(mul_add_epi8(w0_hi, q8_hi), vls0));
++                }
++                acc0 = _mm256_fmadd_ps(_mm256_set1_ps(GGML_CPU_FP16_TO_FP32(x0[ibl].d) * dy0[ibl]), _mm256_cvtepi32_ps(_mm256_add_epi32(sumi0, sumi1)), acc0);
++            }
++            d0[r] = hsum_float_8(acc0);
++        }
++        return;
++    }
++
++    _Alignas(32) int8_t q8_perm[4][32 * QK_K];
++    float dy[4][32];
++    for (int t = 0; t < M; ++t) {
++        const block_q8_K * y = (const block_q8_K *) ys[t];
++        int8_t * dst_p = q8_perm[t];
++        for (int ibl = 0; ibl < nb; ++ibl) {
++            dy[t][ibl] = y[ibl].d;
++            const int8_t * src_q = y[ibl].qs;
++            for (int k = 0; k < 4; ++k) {
++                const __m128i a0 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k +  0));
++                const __m128i a1 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k + 16));
++                const __m128i b0 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k + 32));
++                const __m128i b1 = _mm_loadu_si128((const __m128i *) (src_q + 64 * k + 48));
++                _mm256_store_si256((__m256i *) (dst_p + ibl * QK_K + 64 * k +  0), MM256_SET_M128I(b0, a0));
++                _mm256_store_si256((__m256i *) (dst_p + ibl * QK_K + 64 * k + 32), MM256_SET_M128I(b1, a1));
++            }
++        }
++    }
++
++#define IQ4_XS_M_LOOP(M_CONST) do { \
++    for (int64_t r = 0; r < nr0; ++r) { \
++        const block_iq4_xs * GGML_RESTRICT x = (const block_iq4_xs *) (src0_rows + r * nb01); \
++        __m256 acc0 = _mm256_setzero_ps(); \
++        __m256 acc1 = _mm256_setzero_ps(); \
++        __m256 acc2 = _mm256_setzero_ps(); \
++        __m256 acc3 = _mm256_setzero_ps(); \
++        for (int ibl = 0; ibl < nb; ++ibl) { \
++            const __m256i vsc = decode_iq4_xs_scales_256(&x[ibl]); \
++            const uint8_t * qs = x[ibl].qs; \
++            __m256i s0 = _mm256_setzero_si256(); \
++            __m256i s1 = _mm256_setzero_si256(); \
++            __m256i s2 = _mm256_setzero_si256(); \
++            __m256i s3 = _mm256_setzero_si256(); \
++            for (int k = 0; k < 4; ++k) { \
++                const __m256i q4   = _mm256_loadu_si256((const __m256i *) (qs + 32 * k)); \
++                const __m256i vls  = _mm256_shuffle_epi8(vsc, get_scale_shuffle_iq4xs(k)); \
++                const __m256i w_lo = _mm256_shuffle_epi8(values256, _mm256_and_si256(q4, m4b)); \
++                const __m256i a_lo = _mm256_sign_epi8(w_lo, w_lo); \
++                const int off_lo   = ibl * QK_K + 64 * k; \
++                s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(_mm256_maddubs_epi16(a_lo, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[0] + off_lo)), w_lo)), vls)); \
++                s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(_mm256_maddubs_epi16(a_lo, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[1] + off_lo)), w_lo)), vls)); \
++                if ((M_CONST) >= 3) s2 = _mm256_add_epi32(s2, _mm256_madd_epi16(_mm256_maddubs_epi16(a_lo, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[2] + off_lo)), w_lo)), vls)); \
++                if ((M_CONST) >= 4) s3 = _mm256_add_epi32(s3, _mm256_madd_epi16(_mm256_maddubs_epi16(a_lo, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[3] + off_lo)), w_lo)), vls)); \
++                const __m256i w_hi = _mm256_shuffle_epi8(values256, _mm256_and_si256(_mm256_srli_epi16(q4, 4), m4b)); \
++                const __m256i a_hi = _mm256_sign_epi8(w_hi, w_hi); \
++                const int off_hi   = off_lo + 32; \
++                s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(_mm256_maddubs_epi16(a_hi, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[0] + off_hi)), w_hi)), vls)); \
++                s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(_mm256_maddubs_epi16(a_hi, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[1] + off_hi)), w_hi)), vls)); \
++                if ((M_CONST) >= 3) s2 = _mm256_add_epi32(s2, _mm256_madd_epi16(_mm256_maddubs_epi16(a_hi, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[2] + off_hi)), w_hi)), vls)); \
++                if ((M_CONST) >= 4) s3 = _mm256_add_epi32(s3, _mm256_madd_epi16(_mm256_maddubs_epi16(a_hi, _mm256_sign_epi8(_mm256_load_si256((const __m256i *) (q8_perm[3] + off_hi)), w_hi)), vls)); \
++            } \
++            const float dx = GGML_CPU_FP16_TO_FP32(x[ibl].d); \
++            acc0 = _mm256_fmadd_ps(_mm256_set1_ps(dx * dy[0][ibl]), _mm256_cvtepi32_ps(s0), acc0); \
++            acc1 = _mm256_fmadd_ps(_mm256_set1_ps(dx * dy[1][ibl]), _mm256_cvtepi32_ps(s1), acc1); \
++            if ((M_CONST) >= 3) acc2 = _mm256_fmadd_ps(_mm256_set1_ps(dx * dy[2][ibl]), _mm256_cvtepi32_ps(s2), acc2); \
++            if ((M_CONST) >= 4) acc3 = _mm256_fmadd_ps(_mm256_set1_ps(dx * dy[3][ibl]), _mm256_cvtepi32_ps(s3), acc3); \
++        } \
++        dsts[0][r] = hsum_float_8(acc0); \
++        dsts[1][r] = hsum_float_8(acc1); \
++        if ((M_CONST) >= 3) dsts[2][r] = hsum_float_8(acc2); \
++        if ((M_CONST) >= 4) dsts[3][r] = hsum_float_8(acc3); \
++    } \
++} while (0)
++
++    switch (M) {
++        case 2: IQ4_XS_M_LOOP(2); break;
++        case 3: IQ4_XS_M_LOOP(3); break;
++        case 4: IQ4_XS_M_LOOP(4); break;
++        default: break;
++    }
++#undef IQ4_XS_M_LOOP
++}
++
++static inline void decode_q4_K_scales_mins(const block_q4_K * GGML_RESTRICT blk, __m256i * scales_out, __m128i * mins_out) {
++    static const uint32_t kmask1 = 0x3f3f3f3f;
++    static const uint32_t kmask2 = 0x0f0f0f0f;
++    static const uint32_t kmask3 = 0x03030303;
++    uint32_t utmp[4];
++    memcpy(utmp, blk->scales, 12);
++    utmp[3] = ((utmp[2] >> 4) & kmask2) | (((utmp[1] >> 6) & kmask3) << 4);
++    const uint32_t uaux = utmp[1] & kmask1;
++    utmp[1] = (utmp[2] & kmask2) | (((utmp[0] >> 6) & kmask3) << 4);
++    utmp[2] = uaux;
++    utmp[0] &= kmask1;
++    const __m256i ms = _mm256_cvtepu8_epi16(_mm_set_epi32(utmp[3], utmp[2], utmp[1], utmp[0]));
++    const __m128i sc = _mm256_extracti128_si256(ms, 0);
++    *scales_out = MM256_SET_M128I(sc, sc);
++    *mins_out   = _mm256_extracti128_si256(ms, 1);
++}
++
++void ggml_vec_dot_q4_K_q8_K_multi(
++    int n, int64_t nr0, int M,
++    const char * GGML_RESTRICT src0_rows, size_t nb01,
++    const void * const * ys,
++    float * const * dsts) {
++
++    assert(n % QK_K == 0);
++    assert(M >= 1 && M <= 4);
++    const int nb = n / QK_K;
++
++    if (nb > 32) {
++        for (int t = 0; t < M; ++t) {
++            for (int64_t r = 0; r < nr0; ++r) {
++                ggml_vec_dot_q4_K_q8_K(n, &dsts[t][r], 0, src0_rows + r * nb01, 0, ys[t], 0, 1);
++            }
++        }
++        return;
++    }
++
++    // Precompute q8s (hadd of bsums) once per (nr0, M) chunk instead of repeating 2048x per expert.
++    __m128i q8s_cache[4][32];
++    const block_q8_K * yptr[4];
++    for (int t = 0; t < M; ++t) {
++        yptr[t] = (const block_q8_K *) ys[t];
++        for (int i = 0; i < nb; ++i) {
++            const __m256i q8sums = _mm256_loadu_si256((const __m256i *) yptr[t][i].bsums);
++            q8s_cache[t][i] = _mm_hadd_epi16(_mm256_extracti128_si256(q8sums, 0), _mm256_extracti128_si256(q8sums, 1));
++        }
++    }
++
++    const __m256i m4 = _mm256_set1_epi8(0xF);
++
++    if (M == 1) {
++        const block_q8_K * y = yptr[0];
++        float * d0 = dsts[0];
++        for (int64_t r = 0; r < nr0; ++r) {
++            const block_q4_K * GGML_RESTRICT x0 = (const block_q4_K *) (src0_rows + r * nb01);
++            __m256 acc0 = _mm256_setzero_ps();
++            __m128 accm0 = _mm_setzero_ps();
++            for (int i = 0; i < nb; ++i) {
++                const float dy = y[i].d;
++                __m256i sc0;
++                __m128i mn0;
++                decode_q4_K_scales_mins(&x0[i], &sc0, &mn0);
++                accm0 = _mm_fmadd_ps(_mm_set1_ps(-dy * GGML_CPU_FP16_TO_FP32(x0[i].dmin)), _mm_cvtepi32_ps(_mm_madd_epi16(mn0, q8s_cache[0][i])), accm0);
++
++                const uint8_t * q4_0 = x0[i].qs;
++                const int8_t  * q8   = y[i].qs;
++                __m256i sumi0 = _mm256_setzero_si256();
++                for (int j = 0; j < QK_K / 64; ++j) {
++                    const __m256i q4b0 = _mm256_loadu_si256((const __m256i *) (q4_0 + 32 * j));
++                    const __m256i q8l  = _mm256_loadu_si256((const __m256i *) (q8 + 64 * j +  0));
++                    const __m256i q8h  = _mm256_loadu_si256((const __m256i *) (q8 + 64 * j + 32));
++                    const __m256i p0l  = _mm256_madd_epi16(_mm256_shuffle_epi8(sc0, get_scale_shuffle_k4(2 * j + 0)), _mm256_maddubs_epi16(_mm256_and_si256(q4b0, m4), q8l));
++                    const __m256i p0h  = _mm256_madd_epi16(_mm256_shuffle_epi8(sc0, get_scale_shuffle_k4(2 * j + 1)), _mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(q4b0, 4), m4), q8h));
++                    sumi0 = _mm256_add_epi32(sumi0, _mm256_add_epi32(p0l, p0h));
++                }
++                acc0 = _mm256_fmadd_ps(_mm256_set1_ps(dy * GGML_CPU_FP16_TO_FP32(x0[i].d)), _mm256_cvtepi32_ps(sumi0), acc0);
++            }
++            d0[r] = hsum_float_8(acc0) + hsum_float_4(accm0);
++        }
++        return;
++    }
++
++#define Q4_K_M_LOOP(M_CONST) do { \
++    const block_q8_K * y0 = yptr[0]; \
++    const block_q8_K * y1 = yptr[1]; \
++    const block_q8_K * y2 = (M_CONST) >= 3 ? yptr[2] : yptr[0]; \
++    const block_q8_K * y3 = (M_CONST) >= 4 ? yptr[3] : yptr[0]; \
++    for (int64_t r = 0; r < nr0; ++r) { \
++        const block_q4_K * GGML_RESTRICT x = (const block_q4_K *) (src0_rows + r * nb01); \
++        __m256 acc0 = _mm256_setzero_ps(); \
++        __m256 acc1 = _mm256_setzero_ps(); \
++        __m256 acc2 = _mm256_setzero_ps(); \
++        __m256 acc3 = _mm256_setzero_ps(); \
++        __m128 am0  = _mm_setzero_ps(); \
++        __m128 am1  = _mm_setzero_ps(); \
++        __m128 am2  = _mm_setzero_ps(); \
++        __m128 am3  = _mm_setzero_ps(); \
++        for (int i = 0; i < nb; ++i) { \
++            const float dx    = GGML_CPU_FP16_TO_FP32(x[i].d); \
++            const float dminx = -GGML_CPU_FP16_TO_FP32(x[i].dmin); \
++            __m256i scales; \
++            __m128i mins; \
++            decode_q4_K_scales_mins(&x[i], &scales, &mins); \
++            am0 = _mm_fmadd_ps(_mm_set1_ps(dminx * y0[i].d), _mm_cvtepi32_ps(_mm_madd_epi16(mins, q8s_cache[0][i])), am0); \
++            am1 = _mm_fmadd_ps(_mm_set1_ps(dminx * y1[i].d), _mm_cvtepi32_ps(_mm_madd_epi16(mins, q8s_cache[1][i])), am1); \
++            if ((M_CONST) >= 3) am2 = _mm_fmadd_ps(_mm_set1_ps(dminx * y2[i].d), _mm_cvtepi32_ps(_mm_madd_epi16(mins, q8s_cache[2][i])), am2); \
++            if ((M_CONST) >= 4) am3 = _mm_fmadd_ps(_mm_set1_ps(dminx * y3[i].d), _mm_cvtepi32_ps(_mm_madd_epi16(mins, q8s_cache[3][i])), am3); \
++            const uint8_t * q4 = x[i].qs; \
++            __m256i s0 = _mm256_setzero_si256(); \
++            __m256i s1 = _mm256_setzero_si256(); \
++            __m256i s2 = _mm256_setzero_si256(); \
++            __m256i s3 = _mm256_setzero_si256(); \
++            for (int j = 0; j < QK_K / 64; ++j) { \
++                const __m256i q4bits  = _mm256_loadu_si256((const __m256i *) (q4 + 32 * j)); \
++                const __m256i q4l     = _mm256_and_si256(q4bits, m4); \
++                const __m256i scale_l = _mm256_shuffle_epi8(scales, get_scale_shuffle_k4(2 * j + 0)); \
++                s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(scale_l, _mm256_maddubs_epi16(q4l, _mm256_loadu_si256((const __m256i *) (y0[i].qs + 64 * j))))); \
++                s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(scale_l, _mm256_maddubs_epi16(q4l, _mm256_loadu_si256((const __m256i *) (y1[i].qs + 64 * j))))); \
++                if ((M_CONST) >= 3) s2 = _mm256_add_epi32(s2, _mm256_madd_epi16(scale_l, _mm256_maddubs_epi16(q4l, _mm256_loadu_si256((const __m256i *) (y2[i].qs + 64 * j))))); \
++                if ((M_CONST) >= 4) s3 = _mm256_add_epi32(s3, _mm256_madd_epi16(scale_l, _mm256_maddubs_epi16(q4l, _mm256_loadu_si256((const __m256i *) (y3[i].qs + 64 * j))))); \
++                const __m256i q4h     = _mm256_and_si256(_mm256_srli_epi16(q4bits, 4), m4); \
++                const __m256i scale_h = _mm256_shuffle_epi8(scales, get_scale_shuffle_k4(2 * j + 1)); \
++                s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(scale_h, _mm256_maddubs_epi16(q4h, _mm256_loadu_si256((const __m256i *) (y0[i].qs + 64 * j + 32))))); \
++                s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(scale_h, _mm256_maddubs_epi16(q4h, _mm256_loadu_si256((const __m256i *) (y1[i].qs + 64 * j + 32))))); \
++                if ((M_CONST) >= 3) s2 = _mm256_add_epi32(s2, _mm256_madd_epi16(scale_h, _mm256_maddubs_epi16(q4h, _mm256_loadu_si256((const __m256i *) (y2[i].qs + 64 * j + 32))))); \
++                if ((M_CONST) >= 4) s3 = _mm256_add_epi32(s3, _mm256_madd_epi16(scale_h, _mm256_maddubs_epi16(q4h, _mm256_loadu_si256((const __m256i *) (y3[i].qs + 64 * j + 32))))); \
++            } \
++            acc0 = _mm256_fmadd_ps(_mm256_set1_ps(dx * y0[i].d), _mm256_cvtepi32_ps(s0), acc0); \
++            acc1 = _mm256_fmadd_ps(_mm256_set1_ps(dx * y1[i].d), _mm256_cvtepi32_ps(s1), acc1); \
++            if ((M_CONST) >= 3) acc2 = _mm256_fmadd_ps(_mm256_set1_ps(dx * y2[i].d), _mm256_cvtepi32_ps(s2), acc2); \
++            if ((M_CONST) >= 4) acc3 = _mm256_fmadd_ps(_mm256_set1_ps(dx * y3[i].d), _mm256_cvtepi32_ps(s3), acc3); \
++        } \
++        dsts[0][r] = hsum_float_8(acc0) + hsum_float_4(am0); \
++        dsts[1][r] = hsum_float_8(acc1) + hsum_float_4(am1); \
++        if ((M_CONST) >= 3) dsts[2][r] = hsum_float_8(acc2) + hsum_float_4(am2); \
++        if ((M_CONST) >= 4) dsts[3][r] = hsum_float_8(acc3) + hsum_float_4(am3); \
++    } \
++} while (0)
++
++    switch (M) {
++        case 2: Q4_K_M_LOOP(2); break;
++        case 3: Q4_K_M_LOOP(3); break;
++        case 4: Q4_K_M_LOOP(4); break;
++        default: break;
++    }
++#undef Q4_K_M_LOOP
++}
++#endif
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 2dcb345ae..1da02b06e 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1595,6 +1595,35 @@ static void ggml_compute_forward_mul_mat_id_one_chunk(
+     ggml_vec_dot_t const vec_dot      = type_traits_cpu[type].vec_dot;
+     enum ggml_type const vec_dot_type = type_traits_cpu[type].vec_dot_type;
+ 
++#if defined(__AVX2__)
++    if (type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_Q4_K) {
++        const int64_t nr0_chunk = ir0_end - ir0_start;
++        const char * src0_rows  = src0_cur + ir0_start * nb01;
++        for (int64_t ir1 = ir1_start; ir1 < ir1_end; ir1 += 4) {
++            const int M = (int) MIN(4, ir1_end - ir1);
++            const void * ys[4];
++            float * dsts[4];
++            for (int t = 0; t < M; ++t) {
++                struct mmid_row_mapping row_mapping = MMID_MATRIX_ROW(cur_a, ir1 + t);
++                const int id       = row_mapping.i1;
++                const int64_t i11  = id % ne11;
++                const int64_t i12  = row_mapping.i2;
++                ys[t] = (const char *) wdata +
++                    (src1_cont || src1->type != vec_dot_type
++                    ? (i11      + i12*ne11)*row_size
++                    : (i11*nb11 + i12*nb12));
++                dsts[t] = (float *) ((char *) dst->data + (id*nb1 + i12*nb2)) + ir0_start;
++            }
++            if (type == GGML_TYPE_IQ4_XS) {
++                ggml_vec_dot_iq4_xs_q8_K_multi(ne00, nr0_chunk, M, src0_rows, nb01, ys, dsts);
++            } else {
++                ggml_vec_dot_q4_K_q8_K_multi(ne00, nr0_chunk, M, src0_rows, nb01, ys, dsts);
++            }
++        }
++        return;
++    }
++#endif
++
+     const int64_t blck_0 = 16;
+     const int64_t blck_1 = 16;
+ 
+@@ -1839,7 +1868,7 @@ static void ggml_compute_forward_mul_mat_id(
+         const int64_t nr1 = cne1;
+ 
+         int chunk_size = 16;
+-        if (nr0 == 1 || nr1 == 1) {
++        if (nr0 == 1 || nr1 <= 4) {
+             chunk_size = 64;
+         }
+ 
+diff --git a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
+index 2459b768d..19df9f086 100644
+--- a/ggml/src/ggml-cpu/quants.h
++++ b/ggml/src/ggml-cpu/quants.h
+@@ -70,6 +70,11 @@ void ggml_vec_dot_iq4_nl_q8_0 (int n, float * GGML_RESTRICT s, size_t bs, const
+ void ggml_vec_dot_iq4_xs_q8_K (int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_iq3_s_q8_K  (int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ 
++#if defined(__AVX2__)
++void ggml_vec_dot_iq4_xs_q8_K_multi(int n, int64_t nr0, int M, const char * GGML_RESTRICT src0_rows, size_t nb01, const void * const * ys, float * const * dsts);
++void ggml_vec_dot_q4_K_q8_K_multi  (int n, int64_t nr0, int M, const char * GGML_RESTRICT src0_rows, size_t nb01, const void * const * ys, float * const * dsts);
++#endif
++
+ // Generic implementation
+ void quantize_row_q8_0_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k);
+ void quantize_row_q8_1_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k);
+-- 
+2.56.1
+
+
+From f754e88ba79a1800b984c61905a9b301f0a1eb32 Mon Sep 17 00:00:00 2001
+From: ricardodeazambuja <ricardo.azambuja@gmail.com>
+Date: Sun, 13 Dec 2026 19:37:27 -0500
+Subject: [PATCH 2/2] mtmd: add MTMD_ONDEMAND=1 ephemeral GPU vision staging
+ with automatic CPU fallback
+
+---
+ tools/mtmd/mtmd-model.cpp |  16 ++--
+ tools/mtmd/mtmd-model.h   |   1 +
+ tools/mtmd/mtmd.cpp       | 169 +++++++++++++++++++++++++++++++++-----
+ 3 files changed, 159 insertions(+), 27 deletions(-)
+
+diff --git a/tools/mtmd/mtmd-model.cpp b/tools/mtmd/mtmd-model.cpp
+index c5dd87cf0..3366ee77b 100644
+--- a/tools/mtmd/mtmd-model.cpp
++++ b/tools/mtmd/mtmd-model.cpp
+@@ -1538,7 +1538,7 @@ struct mtmd_model_loader {
+         }
+     }
+ 
+-    void load_tensors(mtmd_model & model, ggml_backend_buffer_type_t buft, bool no_alloc) {
++    void load_tensors(mtmd_model & model, ggml_backend_buffer_type_t buft, bool no_alloc, bool skip_buf_alloc = false) {
+         auto & hparams = model.hparams;
+         std::map<std::string, size_t> tensor_offset;
+         std::vector<ggml_tensor *> tensors_to_load;
+@@ -4545,10 +4545,16 @@ struct mtmd_model_loader {
+             }
+ 
+             // alloc memory and offload data
+-            model.buf.reset(ggml_backend_alloc_ctx_tensors_from_buft(model.ctx_data.get(), buft));
+-            ggml_backend_buffer_set_usage(model.buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++            if (!skip_buf_alloc) {
++                model.buf.reset(ggml_backend_alloc_ctx_tensors_from_buft(model.ctx_data.get(), buft));
++                if (!model.buf) {
++                    throw std::runtime_error(mtmd_format("%s: failed to allocate model buffer (%.2f MiB)\n",
++                            __func__, total_data_size / 1048576.0));
++                }
++                ggml_backend_buffer_set_usage(model.buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++            }
+             // read the weight from file
+-            if (!no_alloc) {
++            if (!no_alloc && !skip_buf_alloc) {
+                 size_t data_loaded = 0;
+                 for (auto & t : tensors_to_load) {
+                     ggml_tensor * cur = ggml_get_tensor(model.ctx_data.get(), t->name);
+@@ -4752,7 +4758,7 @@ mtmd_models mtmd_model_load(const char * fname, const mtmd_model_params & params
+         model->hparams.custom_image_min_tokens = params.image_min_tokens;
+         model->hparams.custom_image_max_tokens = params.image_max_tokens;
+         loader.load_hparams(*model, modality);
+-        loader.load_tensors(*model, buft, params.no_alloc);
++        loader.load_tensors(*model, buft, params.no_alloc, params.skip_buf_alloc);
+         const std::string & def = model->hparams.gen_default_voice;
+         if (!def.empty() && model->gen_voices.find(def) == model->gen_voices.end()) {
+             throw std::runtime_error(mtmd_format("%s: default voice \"%s\" is not a predefined voice\n", __func__, def.c_str()));
+diff --git a/tools/mtmd/mtmd-model.h b/tools/mtmd/mtmd-model.h
+index ac92c3eec..77501f00f 100644
+--- a/tools/mtmd/mtmd-model.h
++++ b/tools/mtmd/mtmd-model.h
+@@ -1624,6 +1624,7 @@ struct mtmd_model_params {
+     int32_t image_min_tokens = -1;
+     int32_t image_max_tokens = -1;
+     bool no_alloc = false; // only create the tensors, do not read their data
++    bool skip_buf_alloc = false; // metadata-only load: skip backend buffer allocation and data read
+     mtmd_progress_callback progress_callback = nullptr;
+     void * progress_callback_user_data = nullptr;
+ };
+diff --git a/tools/mtmd/mtmd.cpp b/tools/mtmd/mtmd.cpp
+index c2d395db7..fe7c97f5f 100644
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -892,6 +892,21 @@ struct mtmd_context {
+     // batching
+     int32_t batch_max_tokens;
+ 
++    // on-demand vision encoder staging (MTMD_ONDEMAND=1): 0 MiB idle VRAM/RAM,
++    // stages onto GPU per image if free VRAM permits, else falls back to ephemeral CPU.
++    bool ondemand_vision = false;
++    std::string ondemand_fname;
++    ggml_backend_dev_t ondemand_gpu_dev = nullptr;
++    mtmd_model_params ondemand_model_params;
++    llama_flash_attn_type ondemand_flash_attn = LLAMA_FLASH_ATTN_TYPE_AUTO;
++    ggml_backend_sched_eval_callback ondemand_cb_eval = nullptr;
++    void * ondemand_cb_eval_user_data = nullptr;
++
++    static bool env_ondemand_enabled() {
++        const char * v = std::getenv("MTMD_ONDEMAND");
++        return v && v[0] != '\0' && std::strcmp(v, "0") != 0;
++    }
++
+     // TODO @ngxson : add timings
+ 
+     mtmd_context(const char * mmproj_fname,
+@@ -942,7 +957,26 @@ struct mtmd_context {
+         model_params.progress_callback           = ctx_params.progress_callback;
+         model_params.progress_callback_user_data = ctx_params.progress_callback_user_data;
+ 
+-        ggml_backend_buffer_type_t buft = device
++        if (env_ondemand_enabled()) {
++            const mtmd_model_caps caps = mtmd_model_get_caps(mmproj_fname);
++            if (caps.has_vision && !caps.has_audio && !caps.has_gen_audio) {
++                ondemand_vision            = true;
++                ondemand_fname             = mmproj_fname;
++                ondemand_gpu_dev           = device;
++                ondemand_model_params      = model_params;
++                ondemand_model_params.no_alloc       = false;
++                ondemand_model_params.skip_buf_alloc = false;
++                ondemand_model_params.progress_callback = nullptr;
++                ondemand_model_params.progress_callback_user_data = nullptr;
++                ondemand_flash_attn        = ctx_params.flash_attn_type;
++                ondemand_cb_eval           = ctx_params.cb_eval;
++                ondemand_cb_eval_user_data = ctx_params.cb_eval_user_data;
++
++                model_params.skip_buf_alloc = true;
++            }
++        }
++
++        ggml_backend_buffer_type_t buft = (!ondemand_vision && device)
+             ? ggml_backend_dev_buffer_type(device)
+             : ggml_backend_dev_buffer_type(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU));
+         models = mtmd_model_load(mmproj_fname, model_params, buft);
+@@ -959,18 +993,30 @@ struct mtmd_context {
+             }
+         }
+ 
+-        // no_alloc only measures memory, nothing is computed
+-        backends = std::make_unique<mtmd_backends>(device, no_alloc ? 1 : ctx_params.n_threads, max_nodes,
+-                                                   ctx_params.cb_eval, ctx_params.cb_eval_user_data);
++        // no_alloc only measures memory, nothing is computed; ondemand defers backend & buffer alloc until encode
++        backends = std::make_unique<mtmd_backends>(
++            ondemand_vision ? nullptr : device,
++            (no_alloc || ondemand_vision) ? 1 : ctx_params.n_threads,
++            max_nodes,
++            ctx_params.cb_eval, ctx_params.cb_eval_user_data);
+ 
+         // like llama_context::sched_reserve(), each warmup reserves its graph on the shared scheduler
+         mtmd_subctx_params sctx_params {
+             /* flash_attn_type   */ mtmd_to_flash_attn_type(ctx_params.flash_attn_type),
+-            /* warmup            */ ctx_params.warmup,
++            /* warmup            */ ondemand_vision ? false : ctx_params.warmup,
+         };
+         if (models.v) {
+             ctx_v = std::make_unique<mtmd_subcontext>(*models.v, *backends, sctx_params);
+         }
++        if (ondemand_vision && !no_alloc) {
++            size_t weight_bytes = 0;
++            for (const auto & kv : models.v->mem_weights) {
++                weight_bytes += kv.second;
++            }
++            LOG_INF("%s: on-demand vision mode enabled (0 MiB idle VRAM/RAM; %.2f MiB weights staged on %s per image with CPU fallback)\n",
++                    __func__, weight_bytes / 1024.0 / 1024.0,
++                    ondemand_gpu_dev ? ggml_backend_dev_name(ondemand_gpu_dev) : "CPU");
++        }
+         if (models.a) {
+             ctx_a = std::make_unique<mtmd_subcontext>(*models.a, *backends, sctx_params);
+         }
+@@ -2624,22 +2670,11 @@ int32_t mtmd_tokenize_from_parts(const mtmd_context * ctx,
+     }
+ }
+ 
+-static int32_t mtmd_encode_impl(mtmd_context * ctx, const mtmd_image_tokens * image_tokens, std::vector<float> & out_embd) {
+-    mtmd_subcontext * sctx = ctx->ctx_v.get();
+-    if (!sctx) {
+-        LOG_ERR("%s: this API does not support non-vision input, please use mtmd_encode_chunk instead\n", __func__);
+-        return 1;
+-    }
+-
++static int32_t mtmd_encode_with_subctx(mtmd_context * ctx, mtmd_subcontext * sctx, const mtmd_image_tokens * image_tokens, std::vector<float> & out_embd) {
+     int n_embd_out = ctx->n_embd_out();
+     auto n_tokens_out = image_tokens->n_tokens();
+     out_embd.resize((size_t)n_embd_out * n_tokens_out);
+ 
+-    if (image_tokens->is_placeholder()) {
+-        LOG_ERR("%s: image tokens batch is placeholder\n", __func__);
+-        return 1;
+-    }
+-
+     if (image_tokens->pos == MTMD_POS_TYPE_CANVAS) {
+         // the tiles differ in size, encode them one by one
+         size_t offset = 0;
+@@ -2665,6 +2700,92 @@ static int32_t mtmd_encode_impl(mtmd_context * ctx, const mtmd_image_tokens * im
+     return ok ? 0 : 1;
+ }
+ 
++static int32_t mtmd_encode_impl(mtmd_context * ctx, const mtmd_image_tokens * image_tokens, std::vector<float> & out_embd) {
++    mtmd_subcontext * sctx = ctx->ctx_v.get();
++    if (!sctx) {
++        LOG_ERR("%s: this API does not support non-vision input, please use mtmd_encode_chunk instead\n", __func__);
++        return 1;
++    }
++
++    if (image_tokens->is_placeholder()) {
++        LOG_ERR("%s: image tokens batch is placeholder\n", __func__);
++        return 1;
++    }
++
++    if (ctx->ondemand_vision) {
++        size_t weight_bytes = 0;
++        for (const auto & kv : ctx->models.v->mem_weights) {
++            weight_bytes += kv.second;
++        }
++        size_t max_tok = image_tokens->n_tokens();
++        if (image_tokens->pos == MTMD_POS_TYPE_CANVAS) {
++            max_tok = 0;
++            for (const auto & entry : image_tokens->batch_f32.entries) {
++                max_tok = std::max<size_t>(max_tok, ctx->models.v->n_output_tokens(&entry));
++            }
++        }
++        // Conservative Flash-Attention compute estimate (~120 MiB @ 1K tok, ~248 MiB @ 2.1K tok measured on Qwen4 ViT)
++        const size_t compute_est = std::max<size_t>(160ULL << 20, max_tok * (160ULL * 1024));
++        size_t headroom_mib = 256;
++        if (const char * h = std::getenv("MTMD_ONDEMAND_HEADROOM_MIB")) {
++            const long v = std::strtol(h, nullptr, 10);
++            if (v >= 0 && v <= 4096) {
++                headroom_mib = (size_t) v;
++            }
++        }
++        const size_t needed_vram = weight_bytes + compute_est + (headroom_mib << 20);
++
++        auto run_ephemeral = [&](ggml_backend_dev_t dev) -> bool {
++            const int64_t t0 = ggml_time_ms();
++            try {
++                ggml_backend_buffer_type_t buft = dev
++                    ? ggml_backend_dev_buffer_type(dev)
++                    : ggml_backend_dev_buffer_type(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU));
++                mtmd_models tmp_models = mtmd_model_load(ctx->ondemand_fname.c_str(), ctx->ondemand_model_params, buft);
++                if (!tmp_models.v) {
++                    return false;
++                }
++                const int64_t t_loaded = ggml_time_ms();
++                mtmd_backends tmp_backends(dev, ctx->n_threads, tmp_models.v->max_nodes,
++                                           ctx->ondemand_cb_eval, ctx->ondemand_cb_eval_user_data);
++                mtmd_subctx_params sp {
++                    /* flash_attn_type */ mtmd_to_flash_attn_type(ctx->ondemand_flash_attn),
++                    /* warmup          */ false,
++                };
++                mtmd_subcontext tmp_sctx(*tmp_models.v, tmp_backends, sp);
++                const int32_t rc = mtmd_encode_with_subctx(ctx, &tmp_sctx, image_tokens, out_embd);
++                const int64_t t_done = ggml_time_ms();
++                LOG_INF("%s: on-demand [%s]: %zu tok | load=%lld ms, encode=%lld ms, total=%lld ms (freeing buffers)\n",
++                        __func__, dev ? ggml_backend_dev_name(dev) : "CPU",
++                        (size_t) image_tokens->n_tokens(),
++                        (long long) (t_loaded - t0), (long long) (t_done - t_loaded), (long long) (t_done - t0));
++                return rc == 0;
++            } catch (const std::exception & e) {
++                LOG_WRN("%s: on-demand [%s] failed: %s\n",
++                        __func__, dev ? ggml_backend_dev_name(dev) : "CPU", e.what());
++                return false;
++            }
++        };
++
++        if (ctx->ondemand_gpu_dev != nullptr) {
++            size_t free_vram = 0, total_vram = 0;
++            ggml_backend_dev_memory(ctx->ondemand_gpu_dev, &free_vram, &total_vram);
++            if (free_vram >= needed_vram) {
++                if (run_ephemeral(ctx->ondemand_gpu_dev)) {
++                    return 0;
++                }
++                LOG_WRN("%s: on-demand GPU encode failed; falling back to ephemeral CPU\n", __func__);
++            } else {
++                LOG_WRN("%s: on-demand GPU skipped (free %.1f MiB < needed %.1f MiB for %zu tok); falling back to ephemeral CPU\n",
++                        __func__, free_vram / 1048576.0, needed_vram / 1048576.0, (size_t) image_tokens->n_tokens());
++            }
++        }
++        return run_ephemeral(nullptr) ? 0 : 1;
++    }
++
++    return mtmd_encode_with_subctx(ctx, sctx, image_tokens, out_embd);
++}
++
+ static int32_t cbx_ref_encode(mtmd_context * ctx, const mtmd_audio_tokens * audio_tokens, std::vector<float> & out_embd);
+ static int32_t voxcpm2_ref_encode(mtmd_context * ctx, const mtmd_audio_tokens * audio_tokens, std::vector<float> & out_embd);
+ 
+@@ -5617,11 +5738,15 @@ mtmd_memory_usage mtmd_get_memory_usage(const char * mmproj_fname,
+         ctx.reset(new mtmd_context(mmproj_fname, nullptr, ctx_params, true));
+         mtmd_log_set(saved_log_callback, saved_log_user_data); // restore log callback
+         // compute buffers are shared, weights are per model
+-        std::map<ggml_backend_dev_t, size_t> total_mem = ctx->backends->get_mem_compute();
+-        for (const auto * m : { ctx->models.v.get(), ctx->models.a.get(), ctx->models.gen_a.get() }) {
+-            if (m) {
+-                for (auto & [dev, size] : m->mem_weights) {
+-                    total_mem[dev] += size;
++        // In on-demand vision mode, 0 MiB is held permanently in VRAM/RAM.
++        std::map<ggml_backend_dev_t, size_t> total_mem;
++        if (!ctx->ondemand_vision) {
++            total_mem = ctx->backends->get_mem_compute();
++            for (const auto * m : { ctx->models.v.get(), ctx->models.a.get(), ctx->models.gen_a.get() }) {
++                if (m) {
++                    for (auto & [dev, size] : m->mem_weights) {
++                        total_mem[dev] += size;
++                    }
+                 }
+             }
+         }
+-- 
+2.56.1
+

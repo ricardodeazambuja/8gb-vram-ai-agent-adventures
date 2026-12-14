@@ -27,7 +27,7 @@ Its sidekick repo, the [8GB VRAM pi Adventurer's Kit](https://github.com/ricardo
 | 🧢 | [**ThinkingCap Gemma 4 26B**](docs/models/thinkingcap-gemma4-26b-a4b.md)<br>`thinkingcap` | 26B MoE, 4B active | 64K | 17.4 tok/s | 17/18 | not run | Gemma told to think less: half the thinking, one fewer solve. |
 | ⚡ | [**Nemotron 3.5 Bolt 74B**](docs/models/nemotron-bolt-74b.md)<br>`bolt` | 74B hybrid MoE, 9B active | 128K | 14 tok/s | 15/18 | 91% | The biggest one here. 74B in 2 bits, slow and thoughtful. |
 | 🐉 | [**Qwen3.6-35B-A3B**](docs/models/qwen3.6-35b-a3b.md)<br>`qwen36` | 35B MoE, 3B active | 128K | 39 tok/s (23) | 16/18 | **100%** | The yardstick everyone else is measured against. |
-| 🐲 | [**Qwen4-35B-A3B**](docs/models/qwen4-35b-a3b.md)<br>`qwen4` | 35B MoE, 3B active | 128K | 25 tok/s (25) | 17/18 | 97% | Qwen3.6's successor: half the tokens and time per pibench run. Needs a second, newer llama.cpp build. |
+| 🐲 | [**Qwen4-35B-A3B**](docs/models/qwen4-35b-a3b.md)<br>`qwen4` | 35B MoE, 3B active | 64K (128K) | **33–35 tok/s** (25) | **18/18** (`low`) / 17/18 | 95–100% (**16 s**) | Our daily driver: tuned AVX2 kernels, GPU MTP & on-demand GPU vision (1.1 min median pibench, 699 tok/s prefill; [how we sped it up](docs/qwen4-laptop-speed.md)). Needs its own llama.cpp build. |
 | 🏎️ | [**Qwen3.8 distill**](docs/models/qwen3.8-35b-a3b-distill.md)<br>`distill` | 35B MoE, 3B active | 128K | **49 tok/s** (26) | 16/18 | 88% | Quick jobs (2.5 min). Thinks in haiku. |
 | 🌱 | [**Groot-19B-A3B**](docs/models/groot-19b-a3b.md)<br>`groot` | 19B MoE, 3B active | 128K | 47 tok/s (39.5) | **18/18** | 74% | Qwen3.6 with half the experts. Among the fastest big models here. |
 | 💧 | [**LFM2.5-24B-A2B**](docs/models/lfm2.5-24b-a2b.md)<br>`lfm25` | 24B conv/attention MoE, 2B active | 128K | 43.5 tok/s (31.5) | 10/18 | text only | Not a Qwen. Trained inside agent harnesses, pi among them. |
@@ -120,6 +120,11 @@ has them all.
 
 ## Things we learned the fun way
 
+- **Tuning for one laptop more than doubled Qwen4-35B-A3B without losing a bit of quality.** Combining upstream
+  fixes, 64K + `-ub 4096`, GPU-resident MTP (`--spec-draft-n-ubatch 256`), `GGML_OPENMP=OFF`, in-place Coffee Lake
+  AVX2 `MUL_MAT_ID` kernels, and ephemeral on-demand GPU vision (`MTMD_ONDEMAND=1`) took 48K code decode from
+  16.0 → **35.3 tok/s** (2.21×), 16K prefill from 276 → **699 tok/s** (2.53×), and 12-image vision from 34 → **16 s**
+  with **0 MiB idle ViT VRAM** and 538 MiB less server VRAM overall. [Qwen4 laptop optimization](docs/qwen4-laptop-speed.md).
 - **A 74B model runs at 14 tokens/s on an 8 GB GPU** (and a 40B one at 24–32). NVIDIA's Nemotron Bolt is
   trained for 2 bits, and its always-on layers fit on the GPU while 66B of experts sit in RAM.
 - **Mixture-of-experts models only use a few billion parameters per token**, so the bulky experts
@@ -157,6 +162,7 @@ has them all.
 | [Fine-tuning](docs/fine-tuning.md) | Teaching vision models to call tools and steer: LoRA vs IA3 vs training only the norms, and serving the result from llama.cpp |
 | [Making pictures](docs/image-generation.md) | Image generators on 8 GB: FLUX.2 Klein, Iris-3B and SDXL side by side |
 | [How it fits](docs/how-it-fits.md) | The tricks that make big models fit in 8 GB, explained |
+| [**Qwen4 laptop optimization**](docs/qwen4-laptop-speed.md) | How we took Qwen4-35B-A3B from 16 → 35 tok/s code decode, 276 → 699 tok/s prefill, and 34 → 16 s vision with 0 MiB idle VRAM — lossless, with [infographic](docs/qwen4-laptop-speed-infographic.png) |
 | [The graveyard](docs/graveyard.md) | Things we tried that didn't make the cut, and why |
 | [Troubleshooting](docs/troubleshooting.md) | Every way this went wrong for us, and the fix |
 | [llama.cpp builds](docs/llama-cpp-builds.md) | Which build each model is pinned to, and how a fork merge broke Gemma 4's long replies |
@@ -177,7 +183,7 @@ scripts/     llm (start any model) and imagine (pictures), downloads (pinned + s
 examples/    short Python recipes for the helper models
 config/      the pi provider definition (all models, context sizes, thinking levels)
 envs/        the pinned CUDA build toolchain and the Python packages for training
-patches/     the llama.cpp patch for Dory, a CUDA 12.2 build fix for the MoE cache, and the unfinished FlashMap drafter
+patches/     the Qwen4 AVX2 + on-demand GPU vision patch, the Dory patch, a CUDA 12.2 MoE cache fix, and the unfinished FlashMap drafter
 bench/       pibench (sandboxed agent benchmark), the vision and visual control probes, fine-tuning, steering, image generation
 docs/        everything you read above
 utils/       a GGUF inspector and a GGUF security auditor

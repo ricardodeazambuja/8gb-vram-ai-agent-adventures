@@ -36,42 +36,57 @@ reads the rows each token needs from disk. Shard 2 (11.5 GB) is that table alone
 the size of shard 1: **20.3 GB RSS** measured. The rest works like [Qwen3.6](qwen3.6-35b-a3b.md): experts in
 RAM, everything else on the GPU.
 
-What fits, measured 2026-12-04 at 128K context with a q8_0 KV cache and ~1.5–2.1 GB of VRAM used by the
+What fit in the initial 2026-12-04 probe at 128K context with a q8_0 KV cache and ~1.5–2.1 GB of VRAM used by the
 desktop:
 
 | Setting | Result |
 |---|---|
 | NCMOE 34, `-ub 2048` | out of memory at the KV cache (1360 MiB) |
 | NCMOE 38, `-ub 2048` | out of memory at the 1.5 GiB compute buffer (the 248K-token vocabulary makes it big) |
-| **NCMOE 38, `-ub 1024`** | **fits, own peak 7356 MiB with the desktop** — the default |
+| NCMOE 38, `-ub 1024` (128K) | fits, own peak 7,356 MiB with the desktop — initial 2026-12-04 default |
+| **NCMOE 40, `-ub 4096`, MTP1 GPU `blk.40` (64K)** | **fits at 5,265 MiB server VRAM (~5.7 GB total, 2.0 GiB free) — current 2026-12-13 default** |
 
-Each layer's experts weigh 0.41 GiB in this file and the non-expert weights 2.0 GiB, so 2.8 GiB
-on the GPU at NCMOE 38 (sizes from the tensor table: [`bench/qwen4/gpu_size.py`](../../bench/qwen4/gpu_size.py)).
-It needs about **21 GB of free RAM**: close the browser first.
+Each layer's experts weigh 0.41 GiB in this file and the non-expert weights 2.0 GiB (sizes from the tensor table: [`bench/qwen4/gpu_size.py`](../../bench/qwen4/gpu_size.py)). Moving all 40 main layers' experts to RAM (`NCMOE 40`) at 64K default context (`CTX=131072` keeps 128K opt-in) frees enough VRAM for `-ub 4096` (2.5× faster prefill) plus the GPU-resident MTP head (`blk.40`, using `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`). With `MTMD_ONDEMAND=1`, the 858 MiB vision projector uses **0 MiB idle VRAM/RAM**, staging onto CUDA only while encoding an image and freeing immediately before decode.
+It needs about **20–21 GB of free RAM**: close heavy browser sessions first.
 
 ## Install & run
 
-It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures-sync-2026-11-08`) doesn't have. On this laptop Qwen4 runs from `../llama.cpp-qwen4-laptop/build/` on local branch `qwen4-c2-avx2` (`f754e88ba`: upstream `b344b48b1` + in-place AVX2 `IQ4_XS`/`Q4_K` `MUL_MAT_ID` kernels + `MTMD_ONDEMAND=1` ephemeral GPU ViT staging with automatic CPU fallback, built with `-DGGML_OPENMP=OFF`, pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points. Stock upstream `b344b48b1` also works out of the box (~30–33 tok/s).
+It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures`) doesn't have. On this laptop Qwen4 runs from `../llama.cpp-qwen4-laptop/build/` on branch **`qwen4-c2-avx2`** (`f754e88ba`: upstream `b344b48b1` + in-place AVX2 `IQ4_XS`/`Q4_K` `MUL_MAT_ID` kernels + `MTMD_ONDEMAND=1` ephemeral GPU ViT staging with automatic CPU fallback, built with `-DGGML_OPENMP=OFF -DGGML_NATIVE=ON`, pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points. Both the fork branch and the self-contained patch ([`patches/llama.cpp-qwen4-c2-avx2.patch`](../../patches/llama.cpp-qwen4-c2-avx2.patch)) reproduce the exact binary; stock upstream `b344b48b1` also works out of the box (~30–33 tok/s, CPU ViT).
 
 ```bash
-# 0. A stock upstream llama.cpp build for Qwen4, next to this repo
-LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=b344b48b1 SRC_DIR=../llama.cpp-qwen4-laptop \
-  bash scripts/build-llama-cuda.sh
+# 0. Build the tuned llama.cpp for Qwen4 next to this repo (from our fork)
+LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp \
+LLAMA_REF=f754e88ba \
+SRC_DIR=../llama.cpp-qwen4-laptop \
+CUDA_VER=12.2 \
+CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
+bash scripts/build-llama-cuda.sh
+
+#    (Or build directly from upstream + the exported patch in this repo:)
+# LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=b344b48b1 \
+#   PATCH=patches/llama.cpp-qwen4-c2-avx2.patch SRC_DIR=../llama.cpp-qwen4-laptop \
+#   CUDA_VER=12.2 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
+#   bash scripts/build-llama-cuda.sh
 
 # 1. Download + sha256-check (~33 GB), then audit it
 bash scripts/download-models.sh qwen4
 bash utils/audit-gguf.sh models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
   --ref bench/audits/2026-12-04/qwen4-35b-a3b-ref-chat_template.jinja
 
-# 2. Server + pi
+# 2. Register pi provider (once; maps pi's default "medium" -> "low")
+CTX=65536 bash scripts/configure-pi.sh
+
+# 3. Server + pi
 scripts/llm qwen4
 
-# images work out of the box (the projector loads on the CPU); text only:
+# images work out of the box (MTMD_ONDEMAND=1 stages ViT to GPU per image, 0 MiB idle VRAM, auto CPU fallback); text only:
 scripts/llm qwen4 --no-image
 
 # Server only
 QMODEL=qwen4 bash scripts/run-qwen.sh
 ```
+
+For clean-reinstall host extras (X11 `xclip` clipboard for pi, Dell `smbios-thermal-ctl --set-thermal-mode=performance`, shell aliases), see [Getting started — Host extras](../getting-started.md#host-extras-clean-reinstall-checklist).
 
 ## Official numbers
 
@@ -81,25 +96,25 @@ numbers, not checked here.
 
 ## Our numbers
 
-All on the laptop (RTX 2070 Max-Q 8 GB, 32 GB RAM), 128K context, q8_0 KV, 2026-12-04. Raw output in
-[`bench/qwen4/raw/`](../../bench/qwen4/raw/).
+All on the laptop (RTX 2070 Max-Q 8 GB, 32 GB RAM), q8_0 KV: initial 2026-12-04 baseline (128K, raw output in [`bench/qwen4/raw/`](../../bench/qwen4/raw/)) and 2026-12-13 optimization runs (64K default, raw output in [`bench/qwen4-speed/raw/`](../../bench/qwen4-speed/raw/) and [`ledger.jsonl`](../../bench/qwen4-speed/ledger.jsonl)).
 
 | Setup | Decode | Prompt (16K tokens) | VRAM |
 |---|---:|---:|---|
-| **Current default (2026-12-13, `2a2acdc4c` `qwen4-c2-avx2`, `GGML_OPENMP=OFF`, 64K, `-ub 4096`, `NCMOE 40`, MTP 1 `blk.40` GPU + `-dub 256`, `offload=192`)** | **32.9 prose / 35.3 code (48K)** | **699 tok/s** (3.5K tool: **6.0 s**, short turn: **0.51 s**) | **5.3 GB server** (~5.7 GB total, desktop quiet) |
+| **Current default (2026-12-13, `f754e88ba` `qwen4-c2-avx2`, `GGML_OPENMP=OFF`, 64K, `-ub 4096`, `NCMOE 40`, MTP 1 `blk.40` GPU + `-dub 256`, `offload=192`, `MTMD_ONDEMAND=1`)** | **32.9 prose / 35.3 code (48K)** | **699 tok/s** (3.5K tool: **6.0 s**, short turn: **0.51 s**) | **5.3 GB server** (~5.7 GB total, 0 MiB idle ViT) |
 | Stage 2.5 stock upstream (2026-12-13, `b344b48b1`, same flags) | 29.8 prose / 33.3 code (48K) | 699 tok/s (3.5K tool: 5.9 s) | 5.3 GB server |
 | Initial 2026-12-04 default (static, `NCMOE 38`, `-ub 1024`, 128K) | **25.3 tok/s** | **273 tok/s** | own peak 7356 MiB with the desktop |
 | Expert cache 1100 MiB, max batch 128 (same VRAM, 2026-12-04) | 25.5 tok/s | 159 tok/s | |
-| MTP draft depth 1 (`NCMOE 39`, MTP experts on CPU, 2026-12-04) | 24.7 tok/s | 246 tok/s | 7321 MiB |
+| Initial MTP depth 1 (`NCMOE 39`, MTP experts on CPU, 2026-12-04) | 24.7 tok/s | 246 tok/s | 7321 MiB |
 
-Full 2026-12-13 speed investigation and acceptance runs: [`docs/qwen4-laptop-speed.md`](../qwen4-laptop-speed.md).
+Full 2026-12-13 optimization report and infographic: [`docs/qwen4-laptop-speed.md`](../qwen4-laptop-speed.md) ([infographic](../qwen4-laptop-speed-infographic.png)).
 
 - **Expert cache:** no gain. It gets 1100 MiB here against 2900 MiB on Qwen3.6, about 6% of the 18 GB of experts,
-  and prompt processing suffers. Static it is.
-- **MTP:** the draft is right 90% of the time (mean accepted length 1.9), but decode is slower. Verifying two tokens
-  per step reads about twice as many experts from RAM, which is what limits this setup. The MTP context also
-  needs its own 571 MiB compute buffer, which doesn't fit at NCMOE 38. Upstream issue #33673 (CUDA crash at draft
-  depth ≥ 2) is why we tried only depth 1.
+  and prompt processing suffers. Static `NCMOE 40` it is.
+- **MTP:** on 2026-12-04 (before upstream fixes `#33702`/`#33778`, with `blk.40` MTP experts on CPU at `NCMOE 39`),
+  draft depth 1 was slightly slower (24.7 vs 25.3 tok/s) because the draft context's default compute buffer cost ~1.1 GiB
+  VRAM. On 2026-12-13, `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0` shrunk the draft buffers by ~1,020 MiB so
+  `blk.40` fits on the GPU, turning MTP depth 1 (~91% acceptance on code) into a **+18.6% (+12.6% further from GPU `blk.40`)**
+  win. Depth 2 was tested and rejected (−8% prose on DDR4-2667).
 - **Code check** ([`qwen-codecheck.py`](../../scripts/qwen-codecheck.py), sandboxed): doctests pass, 0/500 random
   inputs wrong, 991 tokens at 27.9 tok/s.
 - **[Vision probe](../vision-probe.md)** (through `scripts/llm qwen4`, projector on the CPU): **97%** on 2026-12-04 (OCR, understanding and

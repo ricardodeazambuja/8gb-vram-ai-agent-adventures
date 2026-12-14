@@ -79,6 +79,7 @@ pibench is the big one; the rest each have their own folder and README, and
 | [`showcase/`](showcase/README.md) | open-ended tasks in the pibench sandbox, no score: each model's steps, thinking, screenshots and video |
 | [`vision/`](vision/README.md) | the vision probe: OCR, boxes, charts, counting, CAD drawings |
 | [`visual-control/`](visual-control/) | look, decide, call a tool ([docs](../docs/visual-control.md)) |
+| [`qwen4-speed/`](qwen4-speed/STATE.md) | Qwen4-35B-A3B laptop optimization harness, ledger, KL checks, AVX2 microbenches & on-demand GPU ViT probe ([report](../docs/qwen4-laptop-speed.md)) |
 | [`moe-cache/`](moe-cache/README.md) | the MoE expert cache: decode, prompts, agent loops, daytime sizes |
 | [`smoke/`](smoke/README.md) | quick checks for the helper models (decisions, embeddings, boxes) |
 | [`voice/`](voice/README.md) | LFM3-Audio: speech in, speech out, spoken tool calls, realtime |

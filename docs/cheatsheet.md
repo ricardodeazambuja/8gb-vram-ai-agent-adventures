@@ -8,9 +8,10 @@ and how to get the rest). One model on the GPU at a time: `scripts/llm stop` fre
 
 | I want to… | Run | Notes |
 |---|---|---|
-| **have an agent write or fix code** | `scripts/llm groot` | the everyday pick: fastest of the big ones, 18/18 on [pibench](pibench.md) |
+| **have an agent write or fix code** | `scripts/llm qwen4` | fastest end-to-end, with on-demand GPU vision: 18/18 (`low`) in 1.1 min med, 33–35 tok/s, 16 s/image ([setup](getting-started.md#3-build-llamacpp-once)) |
+| …on the default llama.cpp build (single build) | `scripts/llm groot` | fastest on the default build, 18/18 on [pibench](pibench.md) |
 | …the most careful one | `scripts/llm flint` | 18/18, looks before it leaps |
-| …one that also looks at pictures | `scripts/llm gemma` | 18/18 and 100% on the [vision probe](vision-probe.md); paste images into pi |
+| …one that also looks at pictures (default build) | `scripts/llm gemma` | 18/18 and 100% on the [vision probe](vision-probe.md); paste images into pi |
 | …in 6 GB, leaving room on the GPU | `scripts/llm bonsai2` | 16/18, 32K context |
 | …as fast as possible, for small chores | `scripts/llm lfm3` | 106 tok/s, 12/18 |
 | **ask one question, no agent** | `python3 examples/chat.py -m groot "…"` | any chat model by name; streams the answer |
@@ -44,7 +45,7 @@ an MoE model without the expert cache.
 | [Flint 40B MoE](models/flint.md) | agent | `scripts/llm flint` | the careful coder (18/18) |
 | [Gemma 4 26B-A4B](models/gemma4-26b-a4b.md) | agent | `scripts/llm gemma` | agent that also sees (18/18, vision 100%) |
 | [Qwen3.6-35B-A3B](models/qwen3.6-35b-a3b.md) | agent | `scripts/llm qwen36` | our yardstick, agent + vision (16/18, vision 100%) |
-| [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) | agent | `scripts/llm qwen4` | Qwen3.6's successor, faster and terser (17/18; second llama.cpp build) |
+| [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) | agent | `scripts/llm qwen4` | Qwen3.6's successor, fastest agent + on-demand GPU vision (18/18 low / 17/18 high; second llama.cpp build) |
 | [Bonsai 2 27B ternary](models/bonsai2-27b.md) | agent | `scripts/llm bonsai2` | big brain in 6 GB, 32K context (16/18) |
 | [Qwen3.8 35B-A3B distill](models/qwen3.8-35b-a3b-distill.md) | agent | `scripts/llm distill` | quick jobs (16/18) |
 | [Ornith-1.5-35B-A3B](models/ornith-1.5-35b-a3b.md) | agent | `scripts/llm ornith` | Qwen3.6 that trained on its own tasks (14/18) |

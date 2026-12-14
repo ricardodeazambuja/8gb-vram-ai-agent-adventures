@@ -53,6 +53,8 @@ the launcher's defaults (the expert cache; Gemma at 32K with a q8_0 KV):
 | Ornith-1.5-35B-A3B | 97% → 98% | 33 → 31 s |
 | Qwen3.8 distill | 88% → 92% | 35 → 27 s |
 | Groot-19B-A3B | 74% → 79% | 44 → 35 s |
+| **Qwen4-35B-A3B** (2026-12-13, Stage 2.5 CPU ViT) | 97% → **100%** (73% pixels) | 37 → 34 s |
+| **Qwen4-35B-A3B** (2026-12-13, Stage 3 **`MTMD_ONDEMAND=1` GPU ViT**) | 97% → **95%** (**89% pixels**, OCR/CAD 100%) | 37 → **16 s** (0 MiB idle VRAM) |
 
 Every score change but one is the same picture, the dot count, and they go both ways: Qwen3.6 lost two of its
 three counts, Groot and the distill gained. One answer per image, so that's sampling, not the cache; the main
@@ -87,10 +89,13 @@ nearly perfect across the board. Most slips came on one plate where three dimens
 sit close together (`20`, `2x 30`, `25`): Qwen3-VL read the pitch as 20, Bonsai read both the
 pitch and the edge offset as 25. LFM3-VL got two of 27 dimensions wrong.
 
-**Speed is mostly where the projector lives.** Qwen3-VL keeps its vision encoder on the GPU and
-doesn't think: 5 seconds per image. LFM3-VL also has it on the GPU and thinks: 8 seconds. The big models encode images on the CPU (no VRAM to spare next to
+**Speed is mostly where the projector lives — unless you stage it on demand.** Qwen3-VL keeps its vision encoder on the GPU and
+doesn't think: 5 seconds per image. LFM3-VL also has it on the GPU and thinks: 8 seconds. Most big models encode images on the CPU (no VRAM to spare next to
 a 20 GB model) and reason first: 33 to 70 seconds, and 110 for the 74B Bolt, whose 1.7 GB
-projector is the biggest of the lot.
+projector is the biggest of the lot. For Qwen4-35B-A3B we solved the VRAM vs. speed trap with **`MTMD_ONDEMAND=1`**
+(commit `f754e88ba`, [details](qwen4-laptop-speed.md#stage3-ondemand-vit)): the 858 MiB projector stages to the GPU only
+while an image is being encoded and frees 100% of its VRAM before LLM prefill/decode begins, cutting median image time
+from **34 s → 16 s** (with **0 MiB idle VRAM**, automatic CPU fallback if VRAM is tight, and full 33.6–36.7 tok/s decode).
 
 **Bigger isn't better at boxes.** Bolt 74B, the largest model here, read the invoices, chart,
 dots, grid and drawings perfectly, then drew the worst boxes: right x positions and top edges,

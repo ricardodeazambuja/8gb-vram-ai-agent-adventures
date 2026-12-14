@@ -7,7 +7,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 NAME=$1; BIN=$2; shift 2
-KLDIR="${KLDIR:-/tmp/claude-1000/s/752695524076/scratchpad/kl}"; mkdir -p "$KLDIR"
+KLDIR="${KLDIR:-/tmp/qwen4-kl}"; mkdir -p "$KLDIR"
 M="${MODEL:-$REPO/models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}"
 TXT="$KLDIR/text.txt"
 if [ ! -s "$TXT" ]; then

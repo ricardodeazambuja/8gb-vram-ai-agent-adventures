@@ -1,6 +1,12 @@
-# 🧭 Qwen4-35B-A3B on this laptop: investigation plan
+# 🧭 Qwen4-35B-A3B on this laptop: optimization report & plan
 
-Started 2026-12-12. **Status: phases 0–4 done; Stage 2 (zero-C++ launcher/build-pin/harness defaults) implemented and verified 2026-12-13; Stage 3 custom C++/CUDA (C2–C7) not built yet.** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
+Started 2026-12-12. **Status: completed & shipped as `scripts/llm qwen4` default (2026-12-13) — phases 0–4, Stage 2 / 2.5 zero-C++ defaults, Stage 3 C2 (`GGML_OPENMP=OFF` + in-place AVX2 `MUL_MAT_ID`, `2a2acdc4c`), and Stage 3 On-Demand GPU Vision (`MTMD_ONDEMAND=1`, `f754e88ba`) all verified lossless and pinned in [`config/llama-builds.conf`](../config/llama-builds.conf).** Run state: [`bench/qwen4-speed/STATE.md`](../bench/qwen4-speed/STATE.md).
+
+> **Quick links:** [Final results (Stage 3 C2)](#stage3-c2) · [On-Demand GPU Vision (`MTMD_ONDEMAND=1`)](#stage3-ondemand-vit) · [Rebuild & install](models/qwen4-35b-a3b.md#install--run) · [Patch](../patches/llama.cpp-qwen4-c2-avx2.patch)
+
+<p align="center">
+  <a href="qwen4-laptop-speed-infographic.png"><img src="qwen4-laptop-speed-infographic.png" alt="Qwen4-35B-A3B laptop optimization monograph: eight lossless improvements taking 48K code decode 16.02 to 35.33 tok/s (2.21x), 16K prefill 276.5 to 698.8 tok/s (2.53x), short turn TTFT 1,155 to 507 ms (2.28x), 12-image vision median 36.7 to 15.6 s (2.36x) with 0 MiB idle ViT VRAM, and server peak VRAM down 538 MiB." width="100%"></a>
+</p>
 
 Projects like [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (RTX 3060 12 GB + 16 GB RAM) and
 [qwen4-vulkan-880m](https://github.com/enruben/qwen4-vulkan-880m) (Radeon 880M iGPU + 64 GB DDR5) tune
@@ -674,6 +680,8 @@ Ran the full quality suite on the Stage 2.5 defaults (`b344b48b1`, 64K, `-ub 409
 
 - **A3 takeaway (applied 2026-12-13):** `reasoning_effort=low` solved **all 18/18 tasks (100% of hidden tests)** while cutting total batch wall time by **32%**, thinking chars by **52%**, and peak context by **44%** (`13.9K` vs `24.9K`). Pi's default `medium` mapping in [`config/pi-provider.json`](../config/pi-provider.json) is now set to `"low"` (`high` and `xhigh` remain selectable via `--thinking high` / `xhigh`).
 
+<a id="stage3-c2"></a>
+
 #### Stage 3 — C2 Coffee Lake AVX2 `MUL_MAT_ID` + `GGML_OPENMP=OFF` (2026-12-13)
 
 Implemented and pinned in `../llama.cpp-qwen4-laptop` on local branch **`qwen4-c2-avx2`**, commit **`2a2acdc4c294cd1874991202223340e070567c20`** (3 files, `+358/-1` on top of upstream `b344b48b1`: `ggml/src/ggml-cpu/quants.h`, `ggml/src/ggml-cpu/arch/x86/quants.c`, `ggml/src/ggml-cpu/ggml-cpu.c`), built with `-DGGML_OPENMP=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DGGML_NATIVE=ON` and pinned in [`config/llama-builds.conf`](../config/llama-builds.conf) (`scripts/llm qwen4` `pin_check` green, startup `5,601 MiB` total VRAM).
@@ -704,6 +712,8 @@ Implemented and pinned in `../llama.cpp-qwen4-laptop` on local branch **`qwen4-c
 | Agentic 48K tool result (per-token rate) | 17.95 s (194.8 tok/s) | 5.94 s (`3,497` tok, 588.7 tok/s) | **6.48 s** (`4,010` tok, **618.8 tok/s**) | **+5.1% rate** | **3.18× rate** |
 | Server VRAM peak (`total` above 466 MiB) | 5,803 MiB (`6,178`) | 5,265 MiB (`5,731`) | **5,265 MiB (`5,731`)** | **0 MiB** | **−538 MiB** |
 | GPU SM clock med / max °C | 885 MHz / 73 °C | 1,530–1,545 MHz / 73–74 °C | **1,560–1,598 MHz / 76–77 °C** | **+30–53 MHz** | **+675–713 MHz** |
+
+<a id="stage3-ondemand-vit"></a>
 
 #### Stage 3 — On-Demand GPU Vision Encoder (`MTMD_ONDEMAND=1`, `f754e88ba`, 2026-12-13)
 

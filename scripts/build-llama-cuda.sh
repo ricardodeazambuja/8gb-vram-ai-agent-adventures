@@ -27,6 +27,8 @@
 #   PATCH      a patch file to `git apply` on top of LLAMA_REF before building
 #              (default: none; e.g. patches/llama.cpp-dory-pr30306.patch with its base
 #              commit as LLAMA_REF — see docs/models/dory1.0-4b.md)
+#   CMAKE_EXTRA_ARGS extra flags appended to cmake configure (default: none; e.g.
+#              "-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" for the qwen4 build)
 #   SRC_DIR    clone/build location                    (default: ../llama.cpp, next to this repo)
 #   MODEL      gguf used for the post-build smoke test  (default: the project model)
 #   JOBS       parallel build jobs                      (default: nproc)
@@ -72,6 +74,7 @@ if [ -n "$PATCH" ]; then
 fi
 MODEL="${MODEL:-$REPO_ROOT/models/gemma4-26b-a4b-qat/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf}"
 JOBS="${JOBS:-$(nproc)}"
+CMAKE_EXTRA_ARGS="${CMAKE_EXTRA_ARGS:-}"
 
 [ -n "$CUDA_VER" ]  || { echo "ERROR: couldn't detect driver CUDA version; set CUDA_VER=X.Y."; exit 1; }
 [ -n "$CUDA_ARCH" ] || { echo "ERROR: couldn't detect GPU arch; set CUDA_ARCH (e.g. 75 for Turing)."; exit 1; }
@@ -92,6 +95,7 @@ echo ">> building against CUDA       : $CUDA_VER (conda-forge toolkit, host gcc 
 echo ">> target GPU arch             : sm_$CUDA_ARCH"
 echo ">> llama.cpp ref               : $LLAMA_REF  ($LLAMA_REPO)"
 [ -n "$PATCH" ] && echo ">> patch                       : $PATCH"
+[ -n "$CMAKE_EXTRA_ARGS" ] && echo ">> extra cmake args            : $CMAKE_EXTRA_ARGS"
 echo ">> env / src / jobs            : $ENV_NAME / $SRC_DIR / $JOBS"
 echo
 
@@ -156,6 +160,11 @@ fi
 # --- 3. configure (cheap — fails fast if the toolchain is wrong) ------------
 BUILD_DIR="$SRC_DIR/build"
 echo ">> configuring (GGML_CUDA=ON, arch=$CUDA_ARCH) ..."
+CMAKE_EXTRA=()
+if [ -n "$CMAKE_EXTRA_ARGS" ]; then
+  # shellcheck disable=SC2206
+  CMAKE_EXTRA=($CMAKE_EXTRA_ARGS)
+fi
 mamba run --no-capture-output -n "$ENV_NAME" cmake -S "$SRC_DIR" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DGGML_CUDA=ON \
@@ -163,7 +172,8 @@ mamba run --no-capture-output -n "$ENV_NAME" cmake -S "$SRC_DIR" -B "$BUILD_DIR"
   -DCMAKE_CUDA_HOST_COMPILER="$HOST_CXX" \
   -DLLAMA_CURL=OFF \
   -DCMAKE_BUILD_RPATH="$ENV_PREFIX/lib" \
-  -DCMAKE_INSTALL_RPATH="$ENV_PREFIX/lib" 2>&1 | tee "$SRC_DIR/configure.log" | grep -iE "cuda compiler|working (cxx|cuda)|host compiler|cuda arch|cublas|found cuda" || true
+  -DCMAKE_INSTALL_RPATH="$ENV_PREFIX/lib" \
+  ${CMAKE_EXTRA[@]+"${CMAKE_EXTRA[@]}"} 2>&1 | tee "$SRC_DIR/configure.log" | grep -iE "cuda compiler|working (cxx|cuda)|host compiler|cuda arch|cublas|found cuda" || true
 echo ">> (full configure output in $SRC_DIR/configure.log)"
 
 # --- 4. build ---------------------------------------------------------------

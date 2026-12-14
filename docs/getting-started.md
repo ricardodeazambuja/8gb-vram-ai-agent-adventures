@@ -49,7 +49,7 @@ build ends with a quick smoke test).
 | Build | For | Command |
 |---|---|---|
 | `../llama.cpp`, **our fork**: [`ricardodeazambuja/llama.cpp`](https://github.com/ricardodeazambuja/llama.cpp), branch [`adventures`](https://github.com/ricardodeazambuja/llama.cpp/tree/adventures) at `d83966aea`: upstream master of 2026-11-08 merged into our work, plus the fix for Gemma 4's long replies ([llama-cpp-builds.md](llama-cpp-builds.md)) (LocateAnything PR [#24749](https://github.com/ggml-org/llama.cpp/pull/24749) + Dory PR [#30306](https://github.com/ggml-org/llama.cpp/pull/30306) + [PrismML's fork](https://github.com/PrismML-Eng/llama.cpp) for `PTQ1_0`) + the [MoE expert cache](how-it-fits.md#12-let-a-cache-pick-the-experts-the-default-for-the-big-moes) as merged upstream on 2026-11-07, plus our `--moe-cache-max-batch`; what we carry against upstream is in the fork's [`docs/fork-divergences.md`](https://github.com/ricardodeazambuja/llama.cpp/blob/adventures/docs/fork-divergences.md) | every model in `scripts/llm list` but Qwen4 | `CUDA_VER=12.2 bash scripts/build-llama-cuda.sh` |
-| `../llama.cpp-qwen4-laptop`, **upstream `b344b48b1` + local `qwen4-c2-avx2` (`f754e88ba`, `GGML_OPENMP=OFF`)** (2026-12-13) | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) only (`run-qwen.sh` looks there, or set `QWEN4_LLAMA`) | Stock base: `LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=b344b48b1 SRC_DIR=../llama.cpp-qwen4-laptop bash scripts/build-llama-cuda.sh` (local C2 build adds `-DGGML_OPENMP=OFF` + AVX2 `MUL_MAT_ID` + on-demand GPU ViT on branch `qwen4-c2-avx2`; see [qwen4-laptop-speed.md](qwen4-laptop-speed.md)) |
+| `../llama.cpp-qwen4-laptop`, **our fork** ([`qwen4-c2-avx2`](https://github.com/ricardodeazambuja/llama.cpp/tree/qwen4-c2-avx2) at `f754e88ba`, `GGML_OPENMP=OFF`) = upstream `b344b48b1` + in-place AVX2 `MUL_MAT_ID` + on-demand GPU ViT (`MTMD_ONDEMAND=1`), also exported as [`patches/llama.cpp-qwen4-c2-avx2.patch`](../patches/llama.cpp-qwen4-c2-avx2.patch) | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) only (`run-qwen.sh` looks there, or set `QWEN4_LLAMA`) | From our fork: `LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp LLAMA_REF=f754e88ba SRC_DIR=../llama.cpp-qwen4-laptop CUDA_VER=12.2 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" bash scripts/build-llama-cuda.sh` (or from upstream `b344b48b1` with `PATCH=patches/llama.cpp-qwen4-c2-avx2.patch`; see [qwen4-laptop-speed.md](qwen4-laptop-speed.md)) |
 | `../llama.cpp`, extra target | text to speech with LFM3-Audio ([`examples/speak.py`](../examples/speak.py)) | `(cd ../llama.cpp && cmake --build build --target llama-tts)` |
 
 Each model's build is pinned in [`config/llama-builds.conf`](../config/llama-builds.conf): `scripts/llm` starts
@@ -103,6 +103,23 @@ bash scripts/configure-pi.sh      # registers the "llamacpp" provider in ~/.pi/a
 ```
 
 The launchers keep pi's context window in sync with the server, so you only do this once.
+
+### Host extras (clean-reinstall checklist)
+
+A few OS-level pieces live outside this repo (optional, but used on our Dell G7 7590 / X11 setup):
+
+```bash
+# 1. X11 clipboard support for pasting images/text into pi
+sudo apt install -y xclip
+
+# 2. Dell laptops only: keep sustained GPU boost & fan curve unlocked (no 10-min throttle)
+sudo apt install -y smbios-utils
+sudo smbios-thermal-ctl --set-thermal-mode=performance
+
+# 3. Convenience shell aliases (~/.bashrc) to launch from any directory
+alias llm="/path/to/8gb-vram-ai-agent-adventures/scripts/llm"
+alias qwen4="/path/to/8gb-vram-ai-agent-adventures/scripts/llm qwen4"
+```
 
 ## 7. Go
 
