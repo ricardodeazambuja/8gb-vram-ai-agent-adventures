@@ -411,6 +411,12 @@ same("qwen4-speed stage 3 C2: prose, 16K decode/prefill, 32K prefill/tool s, 48K
       qs_median("stage3-c2", "a48k_t2_ttft_s")[0],
       statistics.median(r["peak_vram_mib"] for r in _qs["stage3-c2"])),
      (32.94, 33.68, 698.81, 687.98, 6.03, 35.33, 34.01, 6.48, 5731.0))
+_v3 = open(os.path.join(QS, "raw/vision-stage3-ondemand.txt")).read()
+_v3r = [ln for ln in _v3.splitlines() if ln.startswith("| qwen4-stage3-ondemand |")][0].split("|")
+_v3v = tuple(int(x) for x in re.search(r"Post-image VRAM across 12 images: min=(\d+) MiB, med=(\d+) MiB, max=(\d+) MiB", _v3).groups())
+same("qwen4-speed stage 3 on-demand GPU ViT: vision OCR, pixels, overall, median s, post VRAM min/med/max MiB",
+     (_v3r[2].strip(), _v3r[3].strip(), _v3r[7].strip(), _v3r[8].strip(), _v3v),
+     ("100%", "89%", "**95%**", "16 s", (5825, 5841, 5861)))
 
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

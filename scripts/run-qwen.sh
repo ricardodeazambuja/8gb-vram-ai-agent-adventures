@@ -357,6 +357,8 @@ case "$QMODEL" in
     _ubatch=4096
     _mtp=1
     _offload_min_batch=192
+    _mmgpu=1
+    _mm_ondemand=1
     _temp=1.0 ;;
   lfm25)
     # LiquidAI LFM2.5-24B-A2B: not a Qwen. 40 layers (30 short-conv + 10 GQA attention), the first 2
@@ -517,6 +519,7 @@ esac
 MODEL="${MODEL:-$_model}"
 MMPROJ="${MMPROJ:-$_mmproj}"
 MMPROJ_GPU="${MMPROJ_GPU:-${_mmgpu:-0}}"
+MTMD_ONDEMAND="${MTMD_ONDEMAND:-${_mm_ondemand:-0}}"
 IMAGE_MAX_TOKENS="${IMAGE_MAX_TOKENS:-${_imgmax:-}}"
 if [ "$KIND" = moe ]; then CTX="${CTX:-${_ctx:-131072}}"; else CTX="${CTX:-${_ctx:-32768}}"; fi
 # Qwen4 128K opt-in safety: -ub 4096 + MTP1 exceeds daytime VRAM at CTX > 65536, so step default batch/ubatch to 2048.
@@ -652,13 +655,24 @@ if [ "$USE_IMAGE" = 1 ] && [ ! -f "$MMPROJ" ] && [ "$IMAGE_ASKED" = 0 ]; then
 fi
 if [ "$USE_IMAGE" = 1 ]; then
   [ -f "$MMPROJ" ] || { echo "ERROR: --image given but projector not found: $MMPROJ"; exit 1; }
+  if [ "$MTMD_ONDEMAND" = 1 ]; then
+    export MTMD_ONDEMAND=1
+  fi
   if [ "$MMPROJ_GPU" = 1 ]; then
     MMPROJ_ARGS=(--mmproj "$MMPROJ")
-    echo ">> multimodal: ENABLED — projector on GPU"
+    if [ "$MTMD_ONDEMAND" = 1 ]; then
+      echo ">> multimodal: ENABLED — on-demand GPU vision projector (0 MiB idle VRAM/RAM, auto CPU fallback)"
+    else
+      echo ">> multimodal: ENABLED — projector on GPU"
+    fi
   else
     # CPU-side: the big models have no VRAM to spare for a ~0.9 GB tower on an 8 GB card.
     MMPROJ_ARGS=(--mmproj "$MMPROJ" --no-mmproj-offload)
-    echo ">> multimodal: ENABLED — vision projector on CPU"
+    if [ "$MTMD_ONDEMAND" = 1 ]; then
+      echo ">> multimodal: ENABLED — on-demand CPU vision projector (0 MiB idle RAM)"
+    else
+      echo ">> multimodal: ENABLED — vision projector on CPU"
+    fi
   fi
   if [ -n "$IMAGE_MAX_TOKENS" ]; then
     MMPROJ_ARGS+=(--image-max-tokens "$IMAGE_MAX_TOKENS")

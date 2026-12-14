@@ -11,7 +11,7 @@
 > | Prompt processing | **688–699 tok/s** (16K–32K at `-ub 4096`; 273 tok/s on 2026-12-04 build); **~6.0 s** for a 3.5K tool result; **0.51 s** short Pi turn |
 > | Code check | correct, 0/500 wrong, 991 tokens |
 > | [pibench](../pibench.md) | **17/18** solved (`high`, 99% hidden tests, **1.2 min** median on Stage 2.5; 1.6 min on 2026-12-04); **18/18** (`low`, 100%, **1.1 min** median) |
-> | [Vision probe](../vision-probe.md) | **100%** any format on Stage 2.5 (**34 s** median; 73% pixels as asked); **97%** on 2026-12-04 (78% pixels, 37 s) |
+> | [Vision probe](../vision-probe.md) | **95–100%** any format: **16 s** med with on-demand GPU ViT (OCR/CAD 100%, **89% pixels**); 34 s on CPU ViT (100% any format); 37 s on 2026-12-04 |
 > | [Security audit](../security.md) | clean |
 > | Launch | `scripts/llm qwen4` (needs a second, newer llama.cpp build: see Install & run) |
 
@@ -51,7 +51,7 @@ It needs about **21 GB of free RAM**: close the browser first.
 
 ## Install & run
 
-It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures-sync-2026-11-08`) doesn't have. On this laptop Qwen4 runs from `../llama.cpp-qwen4-laptop/build/` on local branch `qwen4-c2-avx2` (`2a2acdc4c`: upstream `b344b48b1` + in-place AVX2 `IQ4_XS`/`Q4_K` `MUL_MAT_ID` kernels, built with `-DGGML_OPENMP=OFF`, pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points. Stock upstream `b344b48b1` also works out of the box (~30–33 tok/s).
+It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures-sync-2026-11-08`) doesn't have. On this laptop Qwen4 runs from `../llama.cpp-qwen4-laptop/build/` on local branch `qwen4-c2-avx2` (`f754e88ba`: upstream `b344b48b1` + in-place AVX2 `IQ4_XS`/`Q4_K` `MUL_MAT_ID` kernels + `MTMD_ONDEMAND=1` ephemeral GPU ViT staging with automatic CPU fallback, built with `-DGGML_OPENMP=OFF`, pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points. Stock upstream `b344b48b1` also works out of the box (~30–33 tok/s).
 
 ```bash
 # 0. A stock upstream llama.cpp build for Qwen4, next to this repo
@@ -105,6 +105,7 @@ Full 2026-12-13 speed investigation and acceptance runs: [`docs/qwen4-laptop-spe
 - **[Vision probe](../vision-probe.md)** (through `scripts/llm qwen4`, projector on the CPU): **97%** on 2026-12-04 (OCR, understanding and
   CAD 100%; boxes 89% in any format and **78% in pixels as asked**, median 37 s and 380 tokens; Qwen3.6: 7% pixels, 43 s, 445 tok).
   Re-verified on Stage 2.5 defaults (2026-12-13, [`vision-stage2p5.txt`](../../bench/qwen4-speed/raw/vision-stage2p5.txt)): **100%** overall in any format (OCR, understanding, CAD, boxes all 100%; 73% pixels as asked; median **34 s**, 414 tokens).
+  With on-demand GPU ViT (`f754e88ba`, `MTMD_ONDEMAND=1`, [`vision-stage3-ondemand.txt`](../../bench/qwen4-speed/raw/vision-stage3-ondemand.txt)): median time plunged **2.1×** to **16 s** (prompt+image eval `3.8–5.1 s` vs `10.9–22.4 s` CPU, decode `33.6–36.7 tok/s`), **0 MiB idle VRAM/RAM** (`20,050 MiB` startup RSS, `5,825–5,861 MiB` post-image VRAM across all 12 images), OCR 100%, CAD 100%, **89% boxes in pixels**, 95% overall (automatic CPU fallback if VRAM is tight).
   Since 2026-12-05 the projector loads by default. Loading it costs no VRAM or decode speed (6131 vs 6129 MiB,
   27.0 vs 27.2 tok/s), and without it an image from pi ended the turn with a 500 ([`bench/qwen4/vision-default/`](../../bench/qwen4/vision-default/)).
 - **pibench:** 17/18, 99% of hidden tests; median 1.6 min and 1,774 output tokens a run on 2026-12-04 (Qwen3.6: 3.4 min, 3,480).
@@ -172,5 +173,6 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 | `MTP` | 1 | Depth-1 speculative decoding with `blk.40` MTP experts on GPU + `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0` (`MTP=0` disables) |
 | `GGML_OP_OFFLOAD_MIN_BATCH` | 192 | Keeps short turns (<192 tokens) on CPU (2.4× faster `pp32`, 1.8× faster `pp64`) |
 | `KVQUANT` | q8_0 | 64K = ~853 MiB (KV + indexer), 128K = ~1,705 MiB |
-| `QWEN4_LLAMA` | `../llama.cpp-qwen4-laptop` | local `qwen4-c2-avx2` (`2a2acdc4c`, `GGML_OPENMP=OFF`) on upstream `b344b48b1` (`config/llama-builds.conf`) |
+| `QWEN4_LLAMA` | `../llama.cpp-qwen4-laptop` | local `qwen4-c2-avx2` (`f754e88ba`, `GGML_OPENMP=OFF`, AVX2 `MUL_MAT_ID` + `MTMD_ONDEMAND=1`) on upstream `b344b48b1` (`config/llama-builds.conf`) |
+| `MTMD_ONDEMAND` | 1 | Stages `mmproj-F16.gguf` onto GPU per image and frees immediately (0 MiB idle VRAM/RAM, auto CPU fallback) |
 | `EXTRA_ARGS` | | extra flags passed through to `llama-server` |

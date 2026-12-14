@@ -705,6 +705,17 @@ Implemented and pinned in `../llama.cpp-qwen4-laptop` on local branch **`qwen4-c
 | Server VRAM peak (`total` above 466 MiB) | 5,803 MiB (`6,178`) | 5,265 MiB (`5,731`) | **5,265 MiB (`5,731`)** | **0 MiB** | **−538 MiB** |
 | GPU SM clock med / max °C | 885 MHz / 73 °C | 1,530–1,545 MHz / 73–74 °C | **1,560–1,598 MHz / 76–77 °C** | **+30–53 MHz** | **+675–713 MHz** |
 
+#### Stage 3 — On-Demand GPU Vision Encoder (`MTMD_ONDEMAND=1`, `f754e88ba`, 2026-12-13)
+
+- **Problem:** Qwen4's 27-layer ViT (`mmproj-F16.gguf`, 447M params, `845.9 MiB F16 + 11.7 MiB F32 = 857.6 MiB`, `head_dim = 72`, `2×2` merge) takes **~18–20 s** on CPU for a 1,024-token image (`22.4 s` total prompt+image eval in `bench/vision/results/server.log`, plus `+3.7 GiB` CPU scratch RAM on 2,104-token images). Pinning `MMPROJ_GPU=1` permanently runs ~20–35× faster on Turing Tensor Cores (`head_dim = 72` Flash Attention is natively supported in `fattn.cu`, using only `120 MiB` compute at 1K tok / `248 MiB` at 2.1K tok), **but** holds `990–1,131 MiB` of VRAM permanently — pushing `IMAGE_MAX_TOKENS=2116` to `7,151 MiB` (`636 MiB` free) and collapsing post-image decode from `33` → **`13.7 tok/s`**!
+- **Solution (`f754e88ba` on branch `qwen4-c2-avx2`, 3 files in `tools/mtmd/`, `+159/-27`; enabled by default for `qwen4` in [`scripts/run-qwen.sh`](../scripts/run-qwen.sh) and pinned in [`config/llama-builds.conf`](../config/llama-builds.conf)):**
+  - At startup, `MTMD_ONDEMAND=1` loads only the ~120 KB GGUF metadata descriptors (`skip_buf_alloc = true`), leaving **0 MiB idle VRAM** (`5,749 MiB` total / `2,037 MiB` free) and **0 MiB idle RAM** (`20,050 MiB` startup RSS, −1.2 GiB vs pinned CPU ViT).
+  - When an image arrives, `mtmd_encode_impl()` checks live free GPU VRAM (`ggml_backend_dev_memory`), stages `mmproj-F16.gguf` from OS page cache to `CUDA0` (~`315 ms`), runs the ViT on Tensor Cores (~`0.4–1.4 s`), and **immediately frees 100% of GPU weights & compute buffers before LLM prefill and decode begin** — preserving full `~33–36 tok/s` decode! If free VRAM is below `weights + compute_est + MTMD_ONDEMAND_HEADROOM_MIB` (default `256 MiB`, e.g. with Chrome open), it automatically falls back to ephemeral CPU encoding (and frees CPU buffers right after) with zero OOM risk.
+- **Verification ([`vision_stage3_ondemand.py`](../bench/qwen4-speed/vision_stage3_ondemand.py) → [`vision-stage3-ondemand.txt`](../bench/qwen4-speed/raw/vision-stage3-ondemand.txt)):**
+  - **12-image vision probe:** Median time per image dropped **2.1×** from **`34 s → 16 s`** (prompt+image eval **`3.8–5.1 s`** vs `10.9–22.4 s` CPU; decode **`33.6–36.7 tok/s`** after every image; OCR **100%**, CAD **100%**, boxes in pixels **89%** vs 73–78%, overall **95%**).
+  - **Zero VRAM/RAM leak:** Post-image VRAM held **`5,825–5,861 MiB`** (`1,925–1,961 MiB` free) across all 12 consecutive images; a 4-image check with `--cache-ram 0` confirmed flat RSS (`20,547 → 20,681 MiB`).
+  - **2,089-token high-res test (`2400×3210` PNG):** `5.97 s` prompt+image eval, **`33.0 tok/s`** decode (vs `13.7 tok/s` with permanently pinned GPU ViT), VRAM peaked briefly at `7,049 MiB` and returned immediately to `5,859 MiB` (`1,927 MiB` free). Simulated tight VRAM (`MTMD_ONDEMAND_HEADROOM_MIB=3500`) cleanly triggered the automatic ephemeral CPU fallback.
+
 ### How long each item takes (estimate, 2026-12-13)
 
 Two kinds of numbers here. **[measured]** comes from this investigation's own record: the `time` field of
