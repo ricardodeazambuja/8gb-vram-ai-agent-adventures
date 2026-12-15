@@ -3,6 +3,7 @@
 # llm — start any local model by name, with its tested settings. No env vars to remember.
 #
 #   scripts/llm list                     the models, what each is for, size, downloaded or not
+#   scripts/llm download bonsai2 qwen4   fetch models (pinned + sha256-checked, scripts/download-models.sh)
 #   scripts/llm groot                    chat/agent models: start the server (if needed) and open pi
 #   scripts/llm groot -p "explain @README.md"    pi one-shot (any pi arguments go after the name)
 #   scripts/llm lfm3vl                   vision and helper models: start the server, print its URL
@@ -183,7 +184,7 @@ cmd_list() {
     model "$n"
     drop_cache   # paths only: no MoE-cache preflight here
     model_path=$(config "$n" 2>/dev/null | sed -n 's/^MODEL=//p')
-    if [ -f "$model_path" ]; then size=$(du -Lh "$model_path" | cut -f1); have=""; else size="-"; have="  [not downloaded: scripts/download-models.sh $DL]"; fi
+    if [ -f "$model_path" ]; then size=$(du -Lh "$model_path" | cut -f1); have=""; else size="-"; have="  [not downloaded: scripts/llm download $n]"; fi
     job=$JOB; printf '%-12s %-7s %-8s %s%s\n' "$n" "$job" "$size" "$DESC" "$have"
   done
   echo
@@ -236,7 +237,7 @@ start_server() { # name fg
     die "$name can't start with these settings (see above)"
   fi
   model=$(sed -n 's/^MODEL=//p' <<<"$cfg"); alias=$(sed -n 's/^ALIAS=//p' <<<"$cfg"); ctx=$(sed -n 's/^CTX=//p' <<<"$cfg")
-  [ -f "$model" ] || die "$name is not downloaded ($model). Get it: bash scripts/download-models.sh $DL"
+  [ -f "$model" ] || die "$name is not downloaded ($model). Get it: scripts/llm download $name"
   grep -q '^>> MoE cache:' <<<"$cfg" && grep '^>> MoE cache:' <<<"$cfg"
 
   # One model at a time on the port.
@@ -303,7 +304,7 @@ diagnose_load() {
   elif m=$(grep -m1 -oE 'error: invalid argument: .*' "$log"); then
     echo "llm: CAUSE: this llama.cpp build does not accept a flag the launcher passes ($m)."
   elif m=$(grep -m1 -oE "failed to open GGUF file .*" "$log"); then
-    echo "llm: CAUSE: cannot read the model file ($m). Download it: scripts/download-models.sh"
+    echo "llm: CAUSE: cannot read the model file ($m). Download it: scripts/llm download <name>"
   else
     echo "llm: no known cause matched; read the E lines above (full log: $log)."
   fi
@@ -332,6 +333,25 @@ wait_ready() { # name pid log size
   return 0
 }
 
+# llm download <name>...: map llm names to download-models.sh names, then run it once for all.
+cmd_download() {
+  [ $# -gt 0 ] || die "which model? e.g. scripts/llm download bonsai2  (names: scripts/llm list)"
+  local n dls=()
+  for n in "$@"; do
+    model "$n" || die "unknown model '$n'. See: scripts/llm list"
+    case "$DL" in
+      "("*) echo "llm: $n has its own download: ${DL//[()]/}" >&2 ;;
+      *) read -ra _d <<<"$DL"; dls+=("${_d[@]}") ;;
+    esac
+  done
+  [ ${#dls[@]} -gt 0 ] || return 0
+  if listening; then
+    echo "llm: note: a server is running; a big download next to a big model can make the system kill your terminal (memory pressure)." >&2
+  fi
+  echo ">> bash scripts/download-models.sh ${dls[*]}"
+  bash "$REPO/scripts/download-models.sh" "${dls[@]}"
+}
+
 main() {
   [ $# -gt 0 ] || { usage; exit 0; }
   case "$1" in
@@ -340,6 +360,7 @@ main() {
     names) echo "${NAMES//$'\n'/ }"; exit 0 ;;   # for utils/check_docs.py
     status) cmd_status; exit 0 ;;
     stop) shift; cmd_stop "$@"; exit 0 ;;
+    download|get) shift; cmd_download "$@"; exit 0 ;;
   esac
   local name=$1; shift
   model "$name" || die "unknown model '$name'. See: scripts/llm list"
