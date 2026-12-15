@@ -281,11 +281,40 @@ start_server() { # name fg
   pin_check "$name"
 }
 
+# diagnose_load <log>: turn the usual llama-server load failures into one plain-words line.
+diagnose_load() {
+  local log=$1 m
+  [ -f "$log" ] || return 0
+  echo
+  if m=$(grep -m1 -oE 'allocating [0-9.]+ MiB on device [0-9]+: cudaMalloc failed' "$log"); then
+    echo "llm: CAUSE: not enough free VRAM. The model asked for $(echo "$m" | grep -oE '[0-9.]+ MiB') in one buffer."
+    if command -v nvidia-smi >/dev/null; then
+      echo "     GPU now: $(nvidia-smi --query-gpu=memory.free,memory.total --format=csv,noheader | head -1) (free, total). Biggest users:"
+      nvidia-smi --query-compute-apps=pid,used_memory,process_name --format=csv,noheader 2>/dev/null |
+        sort -t, -k2 -rn | head -4 | awk -F', ' '{n=$3; sub(/ .*/, "", n); sub(/.*\//, "", n); printf "       %s  pid %s  %s\n", $2, $1, n}'
+    fi
+    echo "     Fix: close GPU apps (Chrome/Firefox hardware acceleration, other llm servers: llm stop), or lower the context."
+  elif grep -q 'failed to allocate CPU buffer\|std::bad_alloc' "$log"; then
+    echo "llm: CAUSE: not enough system RAM for the CPU part of the model. Close big programs and retry."
+  elif m=$(grep -m1 -oE "couldn't bind HTTP server socket.*" "$log"); then
+    echo "llm: CAUSE: the port is taken ($m). Another server is running: llm stop, or set PORT."
+  elif m=$(grep -m1 -oE "unknown model architecture: '[^']*'" "$log"); then
+    echo "llm: CAUSE: this llama.cpp build does not know the model ($m). It needs a newer build."
+  elif m=$(grep -m1 -oE 'error: invalid argument: .*' "$log"); then
+    echo "llm: CAUSE: this llama.cpp build does not accept a flag the launcher passes ($m)."
+  elif m=$(grep -m1 -oE "failed to open GGUF file .*" "$log"); then
+    echo "llm: CAUSE: cannot read the model file ($m). Download it: scripts/download-models.sh"
+  else
+    echo "llm: no known cause matched; read the E lines above (full log: $log)."
+  fi
+}
+
 wait_ready() { # name pid log size
   local name=$1 pid=$2 log=${3:-} size=${4:-0} t0=$SECONDS last=$SECONDS
   until healthy; do
     if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
       echo "llm: the server exited while loading. Last lines of $log:" >&2; tail -15 "$log" >&2
+      diagnose_load "$log" >&2
       exit 1
     fi
     if [ "$size" -gt $((8 << 30)) ] && [ "$(psi)" -gt 30 ]; then
