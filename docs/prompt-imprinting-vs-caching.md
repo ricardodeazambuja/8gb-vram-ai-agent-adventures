@@ -189,6 +189,117 @@ curl -sS -X POST "http://127.0.0.1:8080/slots/0?action=restore" \
 - Saved slot files are tied to the exact model file, chat template, and KV quantization (`-ctk`/`-ctv`);
   changing any of them requires regenerating the snapshot.
 
+### 3.1 Pinning a book or knowledge vault in Qwen4's KV cache at startup
+
+If you want `qwen4` / `qwen4oblit` to act as an instant domain expert over a specific book or Obsidian-style
+knowledge vault, Qwen4's hybrid architecture is unusually well-suited to holding a large prefix in KV: its
+30 Gated DeltaNet layers occupy a **fixed 63 MiB** regardless of sequence length, and its 10 sparse-attention
+layers take only **~13 KiB/token** (`q8_0` KV) with a fixed 2,048-token attention budget — so pinning
+30K–80K tokens imposes almost **zero decode slowdown** and produces compact disk snapshots.
+
+#### Capacity & restore-time budget on 8 GB VRAM
+
+| Prefix size | Fits comfortably in | Approx. Qwen4 slot `.bin` size | Cold prefill (`556–699 tok/s`) | NVMe `action=restore` |
+|---:|---|---:|---:|---:|
+| ~3K tokens (normal `pi` prompt) | `CTX=65536` (default) | ~100 MiB | ~4–5 s | ~0.2 s |
+| ~16K tokens (distilled handbook/map) | `CTX=65536` (default) | ~270 MiB | ~23–29 s | ~0.5 s |
+| ~32K tokens (compact book / vault) | `CTX=65536` (leaves ~32K for chat) | ~480 MiB | ~45–60 s | ~0.8 s |
+| ~64K–80K tokens (full technical book) | `CTX=131072` (opt-in; auto `-ub 2048`) | ~0.9–1.1 GiB | ~100–145 s | ~1.5 s |
+
+#### End-to-end workflow (build once, restore in < 1 s at startup)
+
+```bash
+# 1. Build one clean static Markdown prefix (clear headings + section IDs; NO dates or dynamic text)
+VAULT_MD="$HOME/.cache/qwen4-vault/vault-prefix.md"
+SLOT_DIR="$HOME/.cache/qwen4-vault/slots"
+mkdir -p "$SLOT_DIR"
+
+# 2. Start Qwen4 with --slot-save-path (cap --cache-ram so it doesn't fight 20 GB CPU experts;
+#    add CTX=131072 if your vault prefix exceeds ~35K-40K tokens)
+EXTRA_ARGS="--slot-save-path $SLOT_DIR --cache-ram 1024" scripts/llm qwen4 serve
+
+# 3. ONE-TIME warmup (or whenever vault-prefix.md changes):
+#    Send the EXACT system prompt (and same tool schemas if using tools) with max_tokens=1.
+#    This prefills the book once and places a DeltaNet recurrent checkpoint right at the end of it.
+python3 - "$VAULT_MD" <<'PY'
+import json, sys, urllib.request
+sys_prompt = open(sys.argv[1]).read()
+body = {
+    "model": "qwen4-35b-a3b",
+    "messages": [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": "Ready."},
+    ],
+    "max_tokens": 1,
+    "chat_template_kwargs": {"reasoning_effort": "low"},
+}
+req = urllib.request.Request(
+    "http://127.0.0.1:8080/v1/chat/completions",
+    data=json.dumps(body).encode(),
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=600) as r:
+    res = json.loads(r.read())
+print("warmed prompt_tokens:", res.get("usage", {}).get("prompt_tokens"))
+PY
+
+# 4. Snapshot slot 0 to disk:
+curl -sS -X POST "http://127.0.0.1:8080/slots/0?action=save" \
+  -H "Content-Type: application/json" \
+  -d '{"filename": "my-vault-qwen4.bin"}'
+
+# 5. On EVERY FUTURE STARTUP (exact same model, CTX, KVQUANT, and template):
+EXTRA_ARGS="--slot-save-path $SLOT_DIR --cache-ram 1024" scripts/llm qwen4 serve
+curl -sS -X POST "http://127.0.0.1:8080/slots/0?action=restore" \
+  -H "Content-Type: application/json" \
+  -d '{"filename": "my-vault-qwen4.bin"}'
+```
+
+To verify it is working on Turn 1, check the `timings.cache_n` field in `/v1/chat/completions` (or `/tmp/llm-qwen4.log`): `cache_n` should match your vault's full token count, with only your new user question counted in `prompt_n`.
+
+#### Four traps that silently break KV-pinned vaults on Qwen4
+
+1. **Your client MUST still send the exact vault text in the system prompt on every request.**
+   `action=restore` pre-loads the KV + DeltaNet tensors into slot `0`, **not** an invisible hidden prompt. On
+   every request, `llama-server` compares the incoming token IDs against slot `0`'s cached tokens; when the
+   first $N$ tokens match identically, it skips 100% of neural prefill on them (sending ~150 KB of text over
+   `127.0.0.1` takes < 1 ms). If your client omits the vault text, token `0` mismatches and `llama-server`
+   **wipes the restored slot**.
+2. **Zero dynamic tokens before the vault.**
+   Any changing text (date/time, git status, directory path, reordered tool schemas) placed *before* the vault
+   invalidates the cache immediately. `pi` places `<cwd>` at the very end of its system prompt, so either
+   prepend the static vault before `<cwd>` or always launch from the same working directory with the same tool
+   set.
+3. **Never rely on `--context-shift` on Qwen4.**
+   Because 30 of Qwen4's 40 layers are Gated DeltaNet (non-reversible recurrent state), you cannot shift
+   middle tokens out when context fills up. When a long conversation approaches `CTX`, start a **fresh chat
+   session** with the same system prompt: `llama-server` rewinds to its recurrent checkpoint (`--ctx-checkpoints`,
+   default `32`; `--checkpoint-min-step`, default `8192`) at the end of the vault prefix — or you can re-run
+   `action=restore` in < 1 s.
+4. **Snapshots are coupled to the exact server config.**
+   Changing the GGUF file, `llama.cpp` build, chat template, `-c` context size, or `-ctk`/`-ctv` KV quant
+   invalidates existing `.bin` slot snapshots; delete and regenerate them after any config change.
+
+#### Recommended architecture for big or evolving vaults (> 30K–40K tokens): "Map in KV + Search for Pages"
+
+Even though `CTX=131072` can fit an entire ~80K-token raw book, dumping raw unindexed prose into the prefix
+has two real drawbacks: (1) Qwen4's 10 sparse attention layers cap active attention at **2,048 tokens/layer**
+while DeltaNet compresses the rest into a fixed-size state, compounding standard **Lost-in-the-Middle** recall
+decay on long unstructured text (Liu et al., TACL 2024 [[38]](#references)); and (2) editing a single note in
+your vault invalidates the entire 1 GiB snapshot.
+
+For the highest accuracy and lowest maintenance on an 8 GB laptop, combine **two tiers**:
+
+1. **Tier 1 — Pinned in KV forever (~8K–20K tokens):** A dense, structured **"Expert Handbook + Vault Map"**
+   distilled from your book/vault (core mental models, terminology, rules, key formulas, and a table of
+   contents with exact file paths / section headers). Restores in ~0.3–0.5 s, leaves 45K+ tokens free at the
+   fast `64K` (`-ub 4096`) default, and gives Qwen4 immediate global mastery of the subject on every turn.
+2. **Tier 2 — On-demand verbatim retrieval:** Keep the full raw book/vault Markdown files on disk and search
+   them with `rg` or hybrid BM25 + `EmbeddingGemma 2` ([`examples/search.py`](../examples/search.py)). Because
+   the map is always hot in KV, Qwen4 already knows *which* chapter or note holds an exact formula, quote, or
+   edge case and pulls only the verbatim lines it needs — zero stale snapshots, zero capacity ceiling, and
+   sharper recall than stuffing 100K raw tokens into KV.
+
 ---
 
 ## 4. Emerging & experimental directions (and why they don't change the verdict yet)
@@ -493,3 +604,6 @@ Three technical details matter before reaching for any of these:
     ICLR 2024. [arXiv:2310.11454](https://arxiv.org/abs/2310.11454).
 37. Brian Lester, Rami Al-Rfou, Noah Constant. *The Power of Scale for Parameter-Efficient Prompt Tuning*.
     EMNLP 2021. [arXiv:2104.08691](https://arxiv.org/abs/2104.08691).
+38. Nelson F. Liu, Kevin Lin, John Hewitt, Ashwin Paranjape, Michele Bevilacqua, Fabio Petroni, Percy Liang.
+    *Lost in the Middle: How Language Models Use Long Contexts*. TACL 2024.
+    [arXiv:2307.03172](https://arxiv.org/abs/2307.03172).

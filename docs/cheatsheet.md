@@ -20,6 +20,7 @@ and how to get the rest). One model on the GPU at a time: `scripts/llm stop` fre
 | **find things in a picture** | `python3 examples/locate.py photo.jpg "the red mug"` | [LocateAnything-3B](models/locateanything-3b.md): boxes in pixels; add `--all` when it may be absent, `--draw out.png` to see them |
 | **read text in a picture, describe it** | `scripts/llm qwen3vl`, then send the image to its API | [Qwen3-VL-8B](models/qwen3-vl-8b.md); or `scripts/llm gemma` and paste the image into pi |
 | **search my docs or code by meaning** | `python3 examples/search.py "question" --dir notes/` | [EmbeddingGemma 2](models/embeddinggemma-2.md); `--ext .py --code` for code |
+| **pin a book or knowledge vault in Qwen4's KV cache** | `EXTRA_ARGS="--slot-save-path ~/.cache/qwen4-vault/slots --cache-ram 1024" scripts/llm qwen4 serve` | < 1 s startup restore via `/slots/0?action=restore`, plus the "Map in KV + Search" pattern: [guide](prompt-imprinting-vs-caching.md#31-pinning-a-book-or-knowledge-vault-in-qwen4s-kv-cache-at-startup) |
 | **a fast yes/no or pick-one decision** | `python3 examples/decide.py yesno "text" --question "…"` | [d1-2B](models/d1-2b.md), ~30 ms; `choose … --options a,b,c` to pick one |
 | …is this shell command safe to run? | `python3 examples/decide.py guard "rm -rf ~/"` | `-m clefflash` for the bigger, better judge |
 | **turn speech into text** | `python3 examples/listen.py clip.wav` | [LFM3-Audio-2B](models/lfm3-audio-2b.md), 0.3 s; `--tools a,b` lets a spoken request pick a tool |
