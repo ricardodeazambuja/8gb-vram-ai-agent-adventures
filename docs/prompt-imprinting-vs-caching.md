@@ -20,6 +20,8 @@ stateless calls.
 | **Control / steering vector** (`--control-vector-scaled`) | 100% of steered trait | Dial strength at runtime | ~1 min CPU, ~190 KB | Narrow safe range; shifts habits, not skills | Lightweight tone/conciseness nudges |
 | **Norm-only / IA3 adapter** ([fine-tuning.md](fine-tuning.md)) | 100% of trained habit | Must retrain & re-bake | 13–44 min on 0.5B–2B models | Preserves base model well (~200K params) | Small models (`0.5B–4B`) failing to obey rules in-context |
 | **LoRA / Context distillation** ("prompt baking") | 100% of baked prompt | Must regenerate data & retrain | Cloud GPU for 26B–35B MoEs | Drift, "intruder dimensions", context-return bugs | High-volume stateless serving of a frozen prompt; adding new skills |
+| **OS page-table adapters** (`PTE-TUNING`, experimental) | 100% of baked format | Must retrain; **ms** hot-swap | Cloud GPU to train; **0 FLOPs** CPU | `0 B` weight diff; BF16 4-KiB alignment only | Research prototype for CPU-mmapped BF16 multi-persona serving |
+| **Gated side networks / residual buses** (LST / sidecars, experimental) | Depends on task/gate | Retrain sidecar / socket | No backbone backprop (LST); PyTorch only | Near-`0` collateral KL when gate shuts; narrow tasks so far | Research direction for zero-forgetting, modular skill attach |
 
 ---
 
@@ -175,6 +177,139 @@ curl -sS -X POST "http://127.0.0.1:8080/slots/0?action=restore" \
 
 ---
 
+## 4. Emerging & experimental directions (and why they don't change the verdict yet)
+
+Two recent open-source prototypes — plus the peer-reviewed literature behind them — attack real weaknesses
+of classic LoRA (extra compute, base-weight mutation, global distribution drift, and backpropagation memory).
+Both are worth understanding on an 8 GB VRAM laptop, and both come with sharp practical limits today.
+
+### 4.1 Virtual-memory page-table adapters (`PTE-TUNING`)
+
+Instead of adding low-rank matrices $A B$ or editing weight bytes, **subnetwork / permutation methods** ask
+whether a frozen pretrained model already contains the numbers you need if you simply rearrange them — a
+distant cousin of Edge-Popup / supermasks inside fixed weights (Ramanujan et al., CVPR 2020 [[21]](#references)).
+
+Alexey Fateev's experimental [`02-pte-tuning`](https://github.com/alesha-pro/weird-silicon/tree/main/02-pte-tuning)
+in [`alesha-pro/weird-silicon`](https://github.com/alesha-pro/weird-silicon) [[25]](#references) pushes that
+idea down to the **Linux x86-64 MMU**:
+
+- **How it works:** In `Qwen3-8B` BF16, each MLP `gate_proj` row is `4,096 × 2 B = 8,192 B` — exactly **two
+  Linux 4-KiB virtual memory pages**. Keeping the weight file read-only (`0444`, identical SHA-256), training
+  partitions pages into disjoint groups of 32 (stratified by L2 norm) and optimizes discrete page-routing
+  logits via Gumbel-Softmax Straight-Through Estimation (STE) with a general-text KL anchor and a
+  differentiable edit-count penalty. Pruning to the top ~2,300–2,900 swap pairs across 8 upper-mid layers
+  yields an **`18.0–22.8 KiB`** binary `.pte` adapter (**90×–114× smaller** than rank-8 LoRA's `2,048 KiB`).
+- **How inference runs:** On Linux CPU, `mmap(..., PROT_READ, MAP_FIXED | MAP_SHARED, fd, src_offset)`
+  rewires page-table entries over a single shared physical backing file. That gives:
+  - **0 weight bytes modified** (base restore is bit-exact, `max_abs_diff = 0.0`);
+  - **0 extra FLOPs** (runs the unmodified AVX2+FMA GEMV within `-0.22%` to `+0.40%` of base latency);
+  - **0 duplicated weight RAM across processes** (`Shared_Clean 98.5 MB`, `Private_Dirty 24 KB`);
+  - **Millisecond hot-switching** (`1.90 ms` single-layer, `38.24 ms` across 8 layers).
+- **What it achieved:** On two output-formatting tasks on `Qwen3-8B` BF16 (strict SQL-in-JSON and structured
+  step-by-step math — essentially baking a formatting system prompt without keeping it in context),
+  PTE-tuning recovered **99.3%–99.7%** of rank-8 LoRA's NLL reduction (`100%` valid JSON, `83.3%` vs. `91.7%`
+  SQL exact, `95.8%` vs. `100%` Math exact, with `+0.60%–0.72%` general PPL delta).
+
+**Why it doesn't solve local prompt imprinting on this laptop yet:**
+
+1. **4-KiB CPU pages vs. 2 MiB GPU VMM vs. packed GGUF quants:** The repo's own `cuda_vmm_probe.cu` confirms
+   NVIDIA's `cuMemGetAllocationGranularity` is **2.0 MiB** (`512×` coarser than Linux's 4-KiB CPU pages = 256
+   BF16 rows per granule), so fine-grained PTE swapping only works on **CPU-mmapped RAM**. Ironically, on an
+   8 GB laptop all 40 layers of Qwen4's MoE experts *do* live mmapped in host RAM — **but** they are stored
+   in quantized GGUF blocks (`IQ4_XS` = `136 B` / 256 weights, `Q4_K` = `144 B` / 256 weights) whose row
+   strides do not align cleanly to 4-KiB page boundaries (`pte_module.py` requires `row_bytes == 8192` or
+   `4096 % row_bytes == 0`).
+2. **Same training bottleneck:** Training still optimizes Gumbel-STE logits by backpropagating through the
+   frozen BF16 model on a 24 GB+ GPU (their run used an RTX 3090 + 48-core EPYC) over supervised/distilled
+   prompt-target pairs. It shrinks the *deployment artifact*, not the training wall.
+3. **Expressivity & OS limits:** Pure page permutation cannot synthesize weight magnitudes outside the base
+   distribution (trailing LoRA slightly on exact match), increases `/proc/self/maps` VMA count
+   (`vm.max_map_count`), and has only been verified on narrow formatting tasks.
+
+### 4.2 Gated frozen-backbone sidecars & residual buses (Side-Tuning, LST, and "Neural PCIe")
+
+A second direction avoids modifying base weights altogether by running a **small parallel side network**
+alongside a 100% frozen LLM. This builds on three established peer-reviewed ideas:
+
+- **Side-Tuning** (Zhang et al., ECCV 2020 [[22]](#references)): freeze the pretrained backbone completely
+  and additively fuse a smaller trained side network's features, eliminating catastrophic forgetting of the
+  base weights.
+- **Ladder Side-Tuning (LST)** (Sung et al., NeurIPS 2022 [[23]](#references)): tap intermediate activations
+  from the frozen backbone into a lightweight side network *without ever backpropagating through the
+  backbone*. On an 8 GB laptop, this is the single biggest theoretical win over LoRA/QLoRA: skipping
+  backbone backprop cuts training memory by up to ~69% vs. full fine-tuning (~2.7× vs. standard PETL).
+- **Zero-initialized gating** (as in ControlNet's zero-convolutions, Zhang et al., ICCV 2023 [[24]](#references)):
+  initialize the side network's output projection to `0` so step 0 is bit-identical to the frozen base model
+  and perturbations only turn on where needed.
+
+A recent unreviewed open-source workbench, James Jackson's
+[`cortex-artificial-cognition`](https://github.com/jacksonjp0311-gif/cortex-artificial-cognition) (`v43–v52`,
+"Universal Neural PCIe" / `CortexGraftO2Organ` / `CortexOrganBus` [[26]](#references)), combines these ideas
+in a concrete PyTorch implementation with three notable engineering details (verified directly in
+`cortex_graft_o2.py`, `organ_bus.py`, `live_bus.py`, `fp32_sidebranch.py`, and `v47_cross_arch_organ_transfer.json`):
+
+1. **Confidence-gated, prefill-only residual injection (`~0` collateral KL):** A zero-initialized residual
+   delta $\Delta h = g_{\text{conf}} \cdot h_{\text{scale}} \cdot W_{\text{out}} f(\cdot)$ is injected at
+   the last prefill token right before final `RMSNorm + lm_head`, with $\Delta h = 0$ on subsequent
+   autoregressive decode steps (`live_bus.py`). Because $g_{\text{conf}}$ is explicitly trained via a chat
+   retention loss to close on unrelated prompts (`chat_gate ≈ 0.005` vs. `dev_gate ≈ 0.969` in `v47`),
+   collateral KL on 32 general-chat prompts stays at **`0.0` to `5e-6` bits** (vs. `1.634` bits for an
+   ungated matched-parameter MLP adapter) — directly addressing LoRA's global distribution drift and
+   "intruder dimension" problem [[14]](#references).
+2. **`RMSNorm`-invariant multi-module composition (`organ_bus.py`):** When stacking multiple residual
+   interventions, an upstream edit can shift `||h_last||` (e.g., `2.36×`), distorting downstream logit
+   margins after final `RMSNorm`. Scaling each injected delta by `||h_last|| / ref_rms` keeps margins
+   calibrated when composing multiple sidecars.
+3. **Unmerged FP32 side-branches avoid the quantization rounding floor (`fp32_sidebranch.py`):** Even for
+   standard low-rank edits (`y = W_base(x) + B_fp32(A_fp32(x))`), merging a tiny surgical update back into
+   `BF16`, `FP8`, or 4-bit quantized weights loses precision to rounding noise and leaks into orthogonal
+   subspaces. Keeping the adapter as an unmerged FP32 side-branch (projected orthogonal to calibration
+   subspaces) preserves exact reloadability (`0.0` diff) — the same reason `llama.cpp` supports unmerged
+   high-precision runtime `--lora` adapters alongside quantized GGUFs.
+
+**Important reality checks (separating the architecture from broad claims):**
+
+1. **The trainable per-model "socket" is 6×–11× larger than the frozen 43K core:** In `cortex_graft_o2.py`
+   and `v47_cross_arch_organ_transfer.json`, freezing and transplanting the `43,031`-parameter (`~172 KB`)
+   core from `Qwen2.5-7B` onto `SmolLM2-1.7B` and `OLMo-2-1B` still trains **`274,528` model-specific socket
+   parameters** (`proj_sem`, `proj_op`, `proj_stop`, `inject_out`: $134\,d_{\text{llm}} + 96$, saved as a
+   `2.23 MiB` checkpoint — **86.5% newly trained socket**, 13.5% frozen core; `480,352` socket params =
+   91.8% on `Qwen2.5-7B`) for 700 steps using detached `(h_0, h_mid, h_last)` activations. It is a reusable
+   algebraic core with a newly trained per-model adapter interface, not a zero-training plug-in.
+2. **Task-specific algebraic state machines, not general reasoning or prompt compliance:** The `43K` core
+   hardcodes an 8-element dihedral group $D_4 \subset O(2)$ matrix register (`d4_basis` in `cortex_graft_o2.py`;
+   sibling modules implement cyclic $\mathbb{Z}_8$ or 1D affine $\text{Aff}(1,\mathbb{R})$) tracking entity
+   hops across punctuation-split clauses. The 100% zero-shot `L=4,6,8` results are on synthetic multi-hop
+   group/variable-tracking chains (where base models sit at ~50% chance). On open benchmarks, the repo's
+   own receipts honestly log `HOLD`s on direct GSM8K (`v38`/`v40`), outcome-only socket training stalling at
+   `41.7%–51.0%` without step-grounded supervision (`v49B`), and mixing two domains (`D_4 + Z_8`) inside one
+   prompt dropping `Z_8` to `12.5%` (`v51C`).
+3. **No native `llama.cpp` hook bus yet:** `llama-server` cannot tap intermediate activations and inject
+   gated residual deltas mid-pass during interactive generation. The repo's own `qwen4_organ_bridge.py`
+   works around this by running `llama-server --embeddings --pooling last`, dequantizing `token_embd.weight`
+   and `output.weight` externally in Python/PyTorch, synthesizing heuristic pseudo-mid-layer features from
+   static token embeddings, and scoring a closed set of class tokens — not interactive multi-turn `pi` chat.
+
+### 4.3 What would actually change the verdict on an 8 GB laptop?
+
+For imprinting system prompts or agent habits into local models to beat prefix caching here, three pieces
+would have to converge in `llama.cpp`:
+
+1. **Detached-backbone sidecar training (LST-style [[23]](#references)):** Training a tiny side network from
+   cached forward-pass activations of a frozen 35B MoE — no backpropagation through 40 layers — so adaptation
+   fits inside 8 GB VRAM locally without renting a cloud GPU.
+2. **Native gated / high-precision runtime hooks in `llama-server`:** Applying an unmerged FP32 side-branch
+   or confidence-gated residual delta on the fly with zero base-GGUF mutation and near-zero collateral KL on
+   general chat (and without breaking MTP speculative acceptance on unrelated tokens).
+3. **Zero-copy, quant-compatible hot-switching:** Bringing `PTE-TUNING`-like instant switching or
+   lightweight runtime LoRA/sidecar toggling to quantized GGUFs so distinct agent personas can swap in
+   milliseconds without regenerating or re-loading a 20 GB model.
+
+Until those land in production inference engines — and even after they do, for any prompt you still edit
+frequently — **prefix caching + disk-backed slot caches remain strictly better** for static system prompts.
+
+---
+
 ## References
 
 1. Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao
@@ -232,3 +367,20 @@ curl -sS -X POST "http://127.0.0.1:8080/slots/0?action=restore" \
 20. Nina Rimsky (Panickssery), Nick Gabrieli, Julian Schulz, Meg Tong, Evan Hubinger, Alexander Matt
     Turner. *Steering Llama 2 via Contrastive Activation Addition* (CAA). ACL 2024.
     [arXiv:2312.06681](https://arxiv.org/abs/2312.06681).
+21. Vivek Ramanujan, Mitchell Wortsman, Aniruddha Kembhavi, Ali Farhadi, Mohammad Rastegari. *What's Hidden
+    in a Randomly Weighted Neural Network?* (Edge-Popup). CVPR 2020.
+    [arXiv:1911.13299](https://arxiv.org/abs/1911.13299).
+22. Jeffrey O. Zhang, Alexander Sax, Amir Zamir, Leonidas Guibas, Jitendra Malik. *Side-Tuning: A Baseline
+    for Network Adaptation via Additive Side Networks*. ECCV 2020.
+    [arXiv:1912.13503](https://arxiv.org/abs/1912.13503).
+23. Yi-Lin Sung, Jaemin Cho, Mohit Bansal. *LST: Ladder Side-Tuning for Parameter and Memory Efficient
+    Transfer Learning*. NeurIPS 2022. [arXiv:2206.06522](https://arxiv.org/abs/2206.06522).
+24. Lvmin Zhang, Anyi Rao, Maneesh Agrawala. *Adding Conditional Control to Text-to-Image Diffusion Models*
+    (ControlNet zero-convolutions). ICCV 2023. [arXiv:2302.05543](https://arxiv.org/abs/2302.05543).
+25. Alexey Fateev (`alesha-pro`). *weird-silicon — `02-pte-tuning`: Linux 4-KiB MMU Page-Table Fine-Tuning
+    for Frozen BF16 Weights* (experimental open-source prototype, not peer-reviewed). 2026.
+    [github.com/alesha-pro/weird-silicon](https://github.com/alesha-pro/weird-silicon/tree/main/02-pte-tuning).
+26. James Jackson (`jacksonjp0311-gif` / `@unifiedenergy11`). *CORTEX Studio — Artificial Cognition*
+    (`v43–v52`: `CortexGraftO2Organ`, `CortexOrganBus`, `CortexLiveGenerationBus`, `NativeFP32SideBranchLinear`,
+    "Universal Neural PCIe"; experimental open-source prototype, not peer-reviewed). 2026.
+    [github.com/jacksonjp0311-gif/cortex-artificial-cognition](https://github.com/jacksonjp0311-gif/cortex-artificial-cognition).
