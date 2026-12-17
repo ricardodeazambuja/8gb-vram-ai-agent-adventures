@@ -14,7 +14,7 @@ server is up, it compares the commit in `/props` with the pin and prints a warni
 | Build | Checkout | Commit | Fork ref | Models | Build it |
 |---|---|---|---|---|---|
 | default | `../llama.cpp` | `d83966aea` | branch `adventures` | all but Qwen4 (`qwen4`, `qwen4oblit`) | `CUDA_VER=12.2 bash scripts/build-llama-cuda.sh` |
-| qwen4 | `../llama.cpp-qwen4-laptop` | `f754e88ba` | branch `qwen4-c2-avx2` (upstream `b344b48b1` + AVX2 `MUL_MAT_ID` + `MTMD_ONDEMAND=1`, `GGML_OPENMP=OFF`; patch in [`patches/llama.cpp-qwen4-c2-avx2.patch`](../patches/llama.cpp-qwen4-c2-avx2.patch)) | `qwen4`, `qwen4oblit` | `LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp LLAMA_REF=f754e88ba SRC_DIR=../llama.cpp-qwen4-laptop CUDA_VER=12.2 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" bash scripts/build-llama-cuda.sh` ([getting-started.md](getting-started.md#3-build-llamacpp-once)) |
+| qwen4 | `../llama.cpp-qwen4-laptop` | `f754e88ba` | branch `qwen4-c2-avx2` (upstream `b344b48b1` + AVX2 `MUL_MAT_ID` + `MTMD_ONDEMAND=1`, `GGML_OPENMP=OFF`; patch in [`patches/llama.cpp-qwen4-c2-avx2.patch`](../patches/llama.cpp-qwen4-c2-avx2.patch)) | `qwen4`, `qwen4oblit` | `LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp LLAMA_REF=f754e88ba79a1800b984c61905a9b301f0a1eb32 SRC_DIR=../llama.cpp-qwen4-laptop CUDA_VER=12.2 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" bash scripts/build-llama-cuda.sh` ([getting-started.md](getting-started.md#3-build-llamacpp-once)) |
 
 The model files are pinned too, by revision and sha256, in `scripts/download-models.sh`.
 

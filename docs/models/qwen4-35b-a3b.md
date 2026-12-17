@@ -56,14 +56,14 @@ It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `
 ```bash
 # 0. Build the tuned llama.cpp for Qwen4 next to this repo (from our fork)
 LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp \
-LLAMA_REF=f754e88ba \
+LLAMA_REF=f754e88ba79a1800b984c61905a9b301f0a1eb32 \
 SRC_DIR=../llama.cpp-qwen4-laptop \
 CUDA_VER=12.2 \
 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
 bash scripts/build-llama-cuda.sh
 
 #    (Or build directly from upstream + the exported patch in this repo:)
-# LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=b344b48b1 \
+# LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=b344b48b1fd6c54eaaf976d1743f7f0459e5d196 \
 #   PATCH=patches/llama.cpp-qwen4-c2-avx2.patch SRC_DIR=../llama.cpp-qwen4-laptop \
 #   CUDA_VER=12.2 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
 #   bash scripts/build-llama-cuda.sh

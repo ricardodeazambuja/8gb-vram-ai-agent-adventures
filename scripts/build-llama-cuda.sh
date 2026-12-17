@@ -20,7 +20,7 @@
 #   CUDA_VER   CUDA toolkit version to build against   (default: driver's max)
 #   CUDA_ARCH  CMAKE_CUDA_ARCHITECTURES                (default: detected, e.g. 75)
 #   ENV_NAME   conda env for toolchain + runtime       (default: llamacpp-cuda)
-#   LLAMA_REF  llama.cpp git ref/tag/commit to build   (default: our pinned commit; with LLAMA_REPO set, latest b* release)
+#   LLAMA_REF  llama.cpp branch, tag, or full 40-char commit SHA (default: our pinned commit; with LLAMA_REPO set, latest b* release)
 #   LLAMA_REPO git URL to build from                    (default: our fork, ricardodeazambuja/llama.cpp;
 #              e.g. a fork such as https://github.com/PrismML-Eng/llama.cpp, or ours,
 #              https://github.com/ricardodeazambuja/llama.cpp — see docs/getting-started.md)
@@ -139,7 +139,7 @@ fi
 echo ">> fetching $LLAMA_REF into $SRC_DIR"
 git -C "$SRC_DIR" remote set-url origin "$LLAMA_REPO"
 git -C "$SRC_DIR" fetch --depth 1 origin "$LLAMA_REF" \
-  || { echo "ERROR: could not fetch '$LLAMA_REF' from $LLAMA_REPO"; exit 1; }
+  || { echo "ERROR: could not fetch '$LLAMA_REF' from $LLAMA_REPO (git fetch needs a branch, tag, or full 40-char SHA)"; exit 1; }
 git -C "$SRC_DIR" checkout -q FETCH_HEAD
 echo ">> source at $(git -C "$SRC_DIR" rev-parse HEAD)"
 

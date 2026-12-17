@@ -4,7 +4,7 @@
 >
 > | | |
 > |---|---|
-> | On disk | 20.5 GB shard 1 (`UD-IQ4_XS` model + grafted stock MTP) + 11.5 GB shard 2 n-gram table (hard-linked from `qwen4`, same sha256) + reuses `qwen4`'s 0.9 GB `mmproj-F16.gguf` |
+> | On disk | 20.5 GB shard 1 (`UD-IQ4_XS` model + grafted stock MTP) + 11.5 GB shard 2 n-gram table (standalone download, or hard-linked from `qwen4` — same sha256) + 0.9 GB audited `mmproj-F16.gguf` (`qwen4vis`) |
 > | Where it lives | Identical to [Qwen4-35B-A3B](qwen4-35b-a3b.md): all 40 main layers' experts (`NCMOE 40`) in RAM, n-gram table on disk, `blk.40` MTP experts + dense layers on GPU (`--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`); **5,265 MiB** server VRAM (~5.7 GB total, 0 MiB idle ViT) and ~20–21 GB RAM |
 > | Context | **64K** default (`CTX=131072` opt-in; auto-steps `BATCH`/`UBATCH` to `2048`) |
 > | Generation | **26.3–28.7 tok/s** at `885 MHz` GPU clamp (**matched stock `qwen4` 26.1–26.9 tok/s** same night/clock; same kernels & MTP head as `qwen4`'s 33–35 tok/s when GPU boosts) |
@@ -53,11 +53,23 @@ Uses the same `../llama.cpp-qwen4-laptop` (`qwen4-c2-avx2`, `f754e88ba`) build a
 ([Qwen4 install](qwen4-35b-a3b.md#install--run), [llama-cpp-builds.md](../llama-cpp-builds.md)).
 
 ```bash
-# 1. Hard-link qwen4's already-downloaded shard 2 (saves 11.5 GB), then download + sha256-verify shard 1 (20.5 GB)
-mkdir -p models/qwen4-35b-a3b-obliterated/UD-IQ4_XS
-ln -f models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf \
-      models/qwen4-35b-a3b-obliterated/UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00002-of-00002.gguf
-bash scripts/download-models.sh qwen4oblit
+# 0. Build the tuned llama.cpp for Qwen4 next to this repo (skip if already built for qwen4)
+LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp \
+LLAMA_REF=f754e88ba79a1800b984c61905a9b301f0a1eb32 \
+SRC_DIR=../llama.cpp-qwen4-laptop \
+CUDA_VER=12.2 \
+CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
+bash scripts/build-llama-cuda.sh
+
+# 1. Download + sha256-verify both shards (32 GB) + audited vision projector (0.9 GB)
+scripts/llm download qwen4oblit
+#    (Runs: bash scripts/download-models.sh qwen4oblit qwen4vis)
+#
+#    Optional: if you already downloaded stock `qwen4`, hard-link its bit-identical shard 2
+#    BEFORE running download to save 11.5 GB of bandwidth and disk (`qwen4vis` also skips):
+#      mkdir -p models/qwen4-35b-a3b-obliterated/UD-IQ4_XS
+#      ln -f models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf \
+#            models/qwen4-35b-a3b-obliterated/UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00002-of-00002.gguf
 
 # 2. Audit before first load
 bash utils/audit-gguf.sh \
@@ -131,5 +143,4 @@ Same knobs and gotchas as [Qwen4-35B-A3B](qwen4-35b-a3b.md#gotchas) (`CTX`, `NCM
 
 - **Default sampling follows OBLITERATUS's card:** `TEMP=0.7`, `TOP_P=0.95`, `MIN_P=0.08`, `TOP_K=0` (stock `qwen4`
   uses `TEMP=1.0`, `MIN_P=0`, `TOP_K=20`). Override via env vars if needed, or pass `TEMP=0.7 TOP_P=0.8 TOP_K=20 MIN_P=0 PRESENCE_PENALTY=1.5` for `reasoning_effort=off`.
-- **Vision projector:** reuses `models/qwen4-35b-a3b/mmproj-F16.gguf` (degrades gracefully to text-only if `qwen4`
-  isn't downloaded).
+- **Vision projector:** `scripts/llm download qwen4oblit` fetches the audited 0.9 GB `models/qwen4-35b-a3b/mmproj-F16.gguf` via `qwen4vis` (shared with stock `qwen4`; if skipped by running `download-models.sh qwen4oblit` alone, the server degrades gracefully to text-only).

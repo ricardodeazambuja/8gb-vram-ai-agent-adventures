@@ -11,7 +11,7 @@ Rebuild the Qwen4 build directly from upstream + this patch (or from our fork's 
 
 ```bash
 LLAMA_REPO=https://github.com/ggml-org/llama.cpp \
-LLAMA_REF=b344b48b1 \
+LLAMA_REF=b344b48b1fd6c54eaaf976d1743f7f0459e5d196 \
 PATCH=patches/llama.cpp-qwen4-c2-avx2.patch \
 SRC_DIR=../llama.cpp-qwen4-laptop \
 CUDA_VER=12.2 \

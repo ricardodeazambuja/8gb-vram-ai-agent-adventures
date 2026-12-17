@@ -24,7 +24,7 @@ DOCS = [REPO / "README.md", *sorted((REPO / "docs").rglob("*.md")), REPO / "scri
         REPO / "examples" / "README.md", REPO / "bench" / "README.md", *sorted((REPO / "bench").glob("*/README.md"))]
 CHEAT = REPO / "docs" / "cheatsheet.md"
 START, END = "<!-- llm-list:start (generated: python3 utils/check_docs.py --fix) -->", "<!-- llm-list:end -->"
-LLM_SUBCOMMANDS = {"list", "ls", "names", "status", "stop", "help"}
+LLM_SUBCOMMANDS = {"list", "ls", "names", "status", "stop", "help", "download", "get"}
 PAGES_WITHOUT_LLM = {"README.md", "gemma4-12b-agentic.md", "gemma4-12b-coder.md",  # template; retired
                      "flux2-klein-4b.md", "iris-3b.md", "sdxl.md"}                   # scripts/imagine
 IMAGINE_PAGES = {"flux2-klein-4b.md": "klein", "iris-3b.md": "iris", "sdxl.md": "sdxl"}
