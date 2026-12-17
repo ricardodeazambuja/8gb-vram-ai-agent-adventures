@@ -16,7 +16,7 @@ stateless calls.
 | Approach | Context saved | Editability | Effort on an 8 GB laptop | Fidelity & risk | Best use |
 |---|---:|---|---|---|---|
 | **In-context + KV / DeltaNet prefix cache** (`llama-server` default) | 0 tokens (reused after turn 1) | Instant (edit text) | Zero | **100% exact** | Default for all big models (`qwen4`, `qwen4oblit`, `gemma`, `flint`) |
-| **Persistent prompt cache** (`--slot-save-path`, `--cache-disk`) | 0 tokens (skips cold prefill) | Instant (re-save snapshot) | Zero | **100% exact** (requires identical model/flags) | Large static system prompts across restarts |
+| **Disk-saved slot cache** (`--slot-save-path` + `/slots/0?action=save\|restore`) | 0 tokens (skips cold prefill) | Manual (re-save snapshot) | Tiny (`curl` save/restore) | **100% exact** (requires identical model/flags) | Huge (10K–30K) static prefixes across frequent restarts |
 | **Control / steering vector** (`--control-vector-scaled`) | 100% of steered trait | Dial strength at runtime | ~1 min CPU, ~190 KB | Narrow safe range; shifts habits, not skills | Lightweight tone/conciseness nudges |
 | **Norm-only / IA3 adapter** ([fine-tuning.md](fine-tuning.md)) | 100% of trained habit | Must retrain & re-bake | 13–44 min on 0.5B–2B models | Preserves base model well (~200K params) | Small models (`0.5B–4B`) failing to obey rules in-context |
 | **LoRA / Context distillation** ("prompt baking") | 100% of baked prompt | Must regenerate data & retrain | Cloud GPU for 26B–35B MoEs | Drift, "intruder dimensions", context-return bugs | High-volume stateless serving of a frozen prompt; adding new skills |
@@ -131,27 +131,28 @@ putting the instructions in the system prompt still doesn't make the model follo
 
 ---
 
-## 3. What to use instead on this laptop: persistent prompt caches in `llama-server`
+## 3. What to use instead on this laptop: prompt & slot caches in `llama-server`
 
-If you have a large static system prompt (say, 5K–20K tokens of coding guidelines or reference docs) and
-don't want to re-prefill it after restarting the server, `llama-server` lets you persist the exact
-precomputed KV + DeltaNet state on disk [[3]](#references) — zero training, zero drift, instant edits:
+`llama-server` already caches prompt prefixes automatically in RAM across turns — and if you have a huge
+static system prompt (say, 10K–30K tokens of coding guidelines or reference docs) and restart the server
+often, it also lets you snapshot the exact KV + DeltaNet state to disk [[3]](#references) with zero training
+and zero drift:
 
-### Option A — Automatic prompt cache across restarts (`--cache-ram` + `--cache-disk`)
+### Option A — Automatic in-RAM prompt cache (already on by default)
 
-`llama-server` keeps recent prompt prefixes in host RAM (`--cache-ram`, default `8192` MiB; lower it on a
-32 GB machine running 20 GB MoEs so it doesn't compete with CPU experts) and can spill them to a persistent
-folder on disk via `--cache-disk` [[3]](#references):
+`llama-server` enables `--cache-prompt` and `--cache-idle-slots` by default, keeping recent prefixes in host
+RAM (`--cache-ram`, default `8192` MiB) so every turn — and even a brand-new `pi` session — skips prefilling
+the shared prefix as long as the server stays running [[3]](#references). On a 32 GB laptop running 20 GB
+CPU-offloaded MoEs, capping `--cache-ram` prevents the RAM prompt cache from competing with CPU experts:
 
 ```bash
-mkdir -p /tmp/llama-prompt-cache
-EXTRA_ARGS="--cache-ram 1024 --cache-disk /tmp/llama-prompt-cache" scripts/llm qwen4 serve
+EXTRA_ARGS="--cache-ram 1024" scripts/llm qwen4 serve
 ```
 
-### Option B — Explicit save/restore of a static system prompt (`--slot-save-path`)
+### Option B — Explicit disk save/restore across restarts (`--slot-save-path`)
 
-Start the server with a slot directory, send one dummy/warmup request containing your static system prompt,
-and snapshot slot `0` to disk [[3]](#references):
+Start the server with a slot directory, send one warmup request containing your static system prompt, and
+snapshot slot `0` to disk [[3]](#references):
 
 ```bash
 mkdir -p /tmp/llama-slots
@@ -168,10 +169,23 @@ curl -sS -X POST "http://127.0.0.1:8080/slots/0?action=restore" \
   -d '{"filename": "sysprompt-v1.bin"}'
 ```
 
+### Is saving the KV cache to disk actually worth the bother?
+
+- **For normal `pi` usage (~1K–3K system prompt): usually no.** `pi`'s base prompt + 4 tool schemas is only
+  ~1K tokens (with `<cwd>` placed cleanly at the very end so the static prefix stays cacheable), or ~2–3K
+  with project instructions. On `qwen4` / `qwen4oblit` (`556–699 tok/s` prefill), that takes **~2–5 seconds
+  once** on a cold server start — shorter than loading the 20 GB model itself — and Option A already reuses
+  it automatically for every turn and new chat until you stop the server. Managing versioned `.bin` snapshots
+  manually isn't worth saving 3 seconds.
+- **For huge static prefixes (10K–30K tokens) with frequent restarts: yes.** Prefilling 16K–32K tokens
+  costs **23–55 s** on `qwen4` — and **72–96 s** on slower-prefill models like `qwen36` (`221 tok/s`) or
+  `distill` (`167 tok/s`) — whereas restoring a Qwen4 16K snapshot (~270 MiB on NVMe: 63 MiB fixed DeltaNet
+  state + ~13 KiB/tok `q8_0` sparse KV) takes **under a second**.
+
 **Two practical rules for caching:**
 - Put everything **static** (system prompt, permanent rules, fixed tool schemas) at the very front of the
-  prompt and anything **dynamic** (timestamps, git status, current files) *after* it — a single changed
-  token invalidates the cache from that point forward.
+  prompt and anything **dynamic** (timestamps, git status, current directory, open files) *after* it — a
+  single changed token invalidates the cache from that point forward.
 - Saved slot files are tied to the exact model file, chat template, and KV quantization (`-ctk`/`-ctv`);
   changing any of them requires regenerating the snapshot.
 
@@ -373,7 +387,7 @@ Three technical details matter before reaching for any of these:
 |---|---|---|---|
 | **Add or update facts, docs, or code knowledge** | **Retrieval (`examples/search.py` / BM25) + prefix cache** | **AlphaEdit / MEMIT** (only if you strictly need zero-context recall of discrete triples and have BF16 weights) | Large new domain corpus or proprietary language/API the base model has never seen |
 | **Carve out a refusal, tone, or behavioral mode** | **Prompting** or **Control vector** (`llama-cvector-generator`, reversible) | **Directional ablation** (permanent mode removal) or **RMU** (narrow topic suppression) | Deeply entangled multi-layer habits that survive single-direction ablation |
-| **Imprint a formatting rule or tool habit** | **System prompt + `--cache-disk` / `--slot-save-path`** | **Norm-only / IA3** (50×–100× lighter than LoRA; runs locally on 0.5B–4B models) | Complex multi-step agent skills the model cannot execute even with examples in context |
+| **Imprint a formatting rule or tool habit** | **System prompt + `--cache-prompt` / `--slot-save-path`** | **Norm-only / IA3** (50×–100× lighter than LoRA; runs locally on 0.5B–4B models) | Complex multi-step agent skills the model cannot execute even with examples in context |
 | **Teach a genuinely new complex skill** | Few-shot examples / tool offloading (e.g., Python sandbox) | **LST / gated sidecar** (experimental; avoids backbone backprop) | **LoRA / QLoRA** (cloud GPU for 26B–35B MoEs) or continual pretraining |
 
 ---
@@ -387,8 +401,8 @@ Three technical details matter before reaching for any of these:
    Kozyrakis, Ion Stoica, Joseph E. Gonzalez, Clark Barrett, Ying Sheng. *SGLang: Efficient Execution of
    Structured Language Model Programs* (RadixAttention). NeurIPS 2024.
    [arXiv:2312.07104](https://arxiv.org/abs/2312.07104).
-3. `ggml-org/llama.cpp` server documentation (`--cache-ram`, `--cache-disk`, `--slot-save-path`,
-   `/slots/{id}?action=save|restore`, `--control-vector-scaled`):
+3. `ggml-org/llama.cpp` server documentation (`--cache-prompt`, `--cache-ram`, `--cache-idle-slots`,
+   `--slot-save-path`, `/slots/{id}?action=save|restore`, `--control-vector-scaled`):
    [`tools/server/README.md`](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
 4. Songlin Yang, Jan Kautz, Ali Hatamizadeh. *Gated Delta Networks: Improving Mamba2 with Delta Rule*.
    ICLR 2025. [arXiv:2412.06464](https://arxiv.org/abs/2412.06464).
