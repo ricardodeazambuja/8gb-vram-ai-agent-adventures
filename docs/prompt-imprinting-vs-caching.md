@@ -310,6 +310,74 @@ frequently — **prefix caching + disk-backed slot caches remain strictly better
 
 ---
 
+## 5. Beyond system prompts: lighter-than-LoRA ways to put knowledge *in* or carve it *out*
+
+If the goal is no longer saving system-prompt tokens, but actually **adding new knowledge/habits** or
+**carving unwanted knowledge/behaviors out** without running a full LoRA or fine-tuning job, the first rule
+is an asymmetry: **carving a behavior *out* is dramatically lighter than putting new knowledge *in*.** And
+on the "put in" side, **discrete facts**, **habits/formatting**, and **new skills** need completely
+different tools.
+
+### 5.1 Carving behaviors or knowledge *out*
+
+| Technique | Footprint & compute | Gradient training? | Best for | Honest limitation |
+|---|---|---|---|---|
+| **Control / steering vectors** (`llama-cvector-generator` [[3]](#references)) | ~190 KB `.gguf`, ~1 min CPU, reversible at runtime | **No** (contrastive forward passes [[18]](#references)[[19]](#references)[[20]](#references)) | Dialing down a habit (verbosity, sycophancy, refusal) natively in `llama.cpp` | Narrow safe strength range; nudges style/habits, not deep factual memory |
+| **Directional ablation ("abliteration")** (Arditi et al., 2024 [[27]](#references)) | Rank-1 weight projection $W' = W - rr^\top W$ on output/down projections | **No** (~100 contrastive forward passes) | Permanently removing a linear behavioral mode (e.g., refusals in [Qwen4-35B-A3B-OBLITERATED](models/qwen4-35b-a3b-obliterated.md)) | Needs unquantized weights to edit cleanly; poor at erasing distributed factual knowledge |
+| **Task-vector negation** (Ilharco et al., 2023 [[28]](#references)) | Weight subtraction $\theta_{\text{base}} - \lambda(\theta_{\text{bad}} - \theta_{\text{base}})$ | Only if you train the "bad" delta first | Removing a narrow undesired style or learned domain | Over-scaling $\lambda$ degrades neighboring capabilities |
+| **RMU** (*Representation Misdirection for Unlearning*, Li et al., 2024 [[29]](#references)) | Edits ~3 middle layers (~100–300 steps) | Tiny (few layers only) | Suppressing a specific topic/corpus while anchoring a retain set | Suppresses *expression* more than true weight erasure (see below) |
+
+**The unlearning caveat:** True, irreversible knowledge erasure in LLMs remains an open problem. Rigorous
+unlearning audits — including Lynch et al. (2024 [[30]](#references)) and Łucki et al. (2024 [[31]](#references))
+— show that lightweight unlearning methods (including RMU) behave closer to *obfuscation* than deletion:
+alternative phrasings, translation, latent-activation probes, or just a few steps of unrelated fine-tuning
+routinely recover "unlearned" knowledge. Treat these tools as **behavioral filters**, not cryptographic
+redaction.
+
+### 5.2 Putting new knowledge or habits *in* (lighter than LoRA)
+
+| Technique | Weight / VRAM cost vs. LoRA | Gradient training? | Best for | Honest limitation |
+|---|---|---|---|---|
+| **Closed-form fact editing: ROME / MEMIT / AlphaEdit** (Meng et al., 2022/2023 [[32]](#references)[[33]](#references); Fang et al., 2025 [[34]](#references)) | Seconds per batch; analytic rank-1 / low-rank update to a handful of MLP `down_proj` layers | **No** (closed-form least squares; **AlphaEdit** adds nullspace projection) | Injecting or updating **discrete `(subject, relation, object)` facts** (1 to a few thousand triples) | Weak on **multi-hop ripple effects** [[35]](#references); needs unquantized weights (or unmerged FP32 `--lora`) |
+| **Norm-only / IA3 / VeRA** (Zhao et al., 2024 [[16]](#references); Liu et al., 2022 [[17]](#references); Kopiczko et al., 2024 [[36]](#references)) | **10×–100× fewer params** (~200K params for Norm-only / IA3); Norm-only & IA3 fold in at **0 inference cost** | Yes, very light (fits in 4.7 GiB VRAM on 0.5B–2B models here: [fine-tuning.md](fine-tuning.md)) | **Habits, formatting, tool routing, surfacing latent skills** on small models (`0.5B–4B`) | **Too few degrees of freedom** to memorize large collections of new dense facts |
+| **Soft prompts / Prompt tuning** (Lester et al., 2021 [[37]](#references)) | Tens of KB of learned virtual token embeddings (LLM analogue of our 8 KB textual-inversion words in [image-generation.md](image-generation.md)) | Yes (still requires backbone backprop) | Steering a frozen model into a fixed task format with 0 weight edits | Typically trails IA3/LoRA below ~10B params and still occupies virtual prefix tokens |
+| **Ladder Side-Tuning (LST)** (Sung et al., 2022 [[23]](#references)) | Similar param count to small adapters, **~2.7× less training VRAM** than LoRA | Yes, **no backprop through the frozen backbone** | Potentially adapting big frozen models inside 8 GB VRAM | Needs side-network runtime support (not in `llama.cpp` yet; see [§4.2](#42-gated-frozen-backbone-sidecars--residual-buses-side-tuning-lst-and-neural-pcie)) |
+
+Three technical details matter before reaching for any of these:
+
+1. **Why closed-form fact editing (ROME / MEMIT / AlphaEdit) is exciting — and where it breaks:**
+   ROME [[32]](#references) showed via causal tracing that single-hop factual associations concentrate in
+   mid-layer MLP `down_proj` matrices acting as key-value associative memories ($W K \approx V$), allowing
+   a closed-form rank-1 edit with zero gradient steps. MEMIT [[33]](#references) scaled that across multiple
+   layers to thousands of edits, and **AlphaEdit** [[34]](#references) fixed the sequential-collapse problem
+   by projecting each update onto the nullspace of preserved knowledge. **However**, Cohen et al. (TACL 2024,
+   *RippleEdits* [[35]](#references)) demonstrated that direct weight edits frequently fail on **multi-hop
+   implications**: editing *"A's CEO is B"* makes the model answer *"B"* directly, yet still fail *"Who is
+   the spouse of A's CEO?"* — because the edit patches one key-value lookup rather than rebuilding the web
+   of associations.
+2. **Why ultra-light PEFT (Norm-only, IA3, VeRA) works for *control*, not *encyclopedias*:**
+   Scaling vectors (IA3 [[17]](#references), RMSNorm gains [[16]](#references)) and shared frozen random
+   projections with learned scalars (VeRA [[36]](#references)) have astonishingly high leverage per parameter
+   for **re-weighting circuits the model already has** — which is why 201K norm parameters took `LFM3-VL-2B`
+   from `109/150` to `150/150` in [fine-tuning.md](fine-tuning.md). They do *not* have enough capacity to
+   store megabytes of new domain documentation.
+3. **Why retrieval still crushes weight editing for new facts on a local laptop:**
+   Putting new knowledge into a local **BM25 + embedding index** (like [`examples/search.py`](../examples/search.py)
+   with `EmbeddingGemma 2`) and feeding retrieved chunks into the prompt gives **100% exact recall**,
+   instant add/update/delete, source citations, full multi-hop reasoning over the retrieved text, and zero
+   risk of weight corruption or ripple-effect hallucinations.
+
+### 5.3 Practical cheat sheet: what to reach for on this laptop
+
+| What you want to do | Best first tool here | Lighter-than-LoRA weight option (when prompting/RAG isn't enough) | When you actually need LoRA / full FT |
+|---|---|---|---|
+| **Add or update facts, docs, or code knowledge** | **Retrieval (`examples/search.py` / BM25) + prefix cache** | **AlphaEdit / MEMIT** (only if you strictly need zero-context recall of discrete triples and have BF16 weights) | Large new domain corpus or proprietary language/API the base model has never seen |
+| **Carve out a refusal, tone, or behavioral mode** | **Prompting** or **Control vector** (`llama-cvector-generator`, reversible) | **Directional ablation** (permanent mode removal) or **RMU** (narrow topic suppression) | Deeply entangled multi-layer habits that survive single-direction ablation |
+| **Imprint a formatting rule or tool habit** | **System prompt + `--cache-disk` / `--slot-save-path`** | **Norm-only / IA3** (50×–100× lighter than LoRA; runs locally on 0.5B–4B models) | Complex multi-step agent skills the model cannot execute even with examples in context |
+| **Teach a genuinely new complex skill** | Few-shot examples / tool offloading (e.g., Python sandbox) | **LST / gated sidecar** (experimental; avoids backbone backprop) | **LoRA / QLoRA** (cloud GPU for 26B–35B MoEs) or continual pretraining |
+
+---
+
 ## References
 
 1. Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao
@@ -384,3 +452,30 @@ frequently — **prefix caching + disk-backed slot caches remain strictly better
     (`v43–v52`: `CortexGraftO2Organ`, `CortexOrganBus`, `CortexLiveGenerationBus`, `NativeFP32SideBranchLinear`,
     "Universal Neural PCIe"; experimental open-source prototype, not peer-reviewed). 2026.
     [github.com/jacksonjp0311-gif/cortex-artificial-cognition](https://github.com/jacksonjp0311-gif/cortex-artificial-cognition).
+27. Andy Arditi, Oscar Obeso, Aaquib Syed, Daniel Paleka, Nina Panickssery, Wes Gurnee, Neel Nanda. *Refusal
+    in Language Models Is Mediated by a Single Direction*. NeurIPS 2024.
+    [arXiv:2406.11717](https://arxiv.org/abs/2406.11717).
+28. Gabriel Ilharco, Marco Tulio Ribeiro, Mitchell Wortsman, Suchin Gururangan, Ludwig Schmidt, Hannaneh
+    Hajishirzi, Ali Farhadi. *Editing Models with Task Arithmetic*. ICLR 2023.
+    [arXiv:2212.04089](https://arxiv.org/abs/2212.04089).
+29. Nathaniel Li, Dan Hendrycks, et al. *The WMDP Benchmark: Measuring and Reducing Malicious Use With
+    Unlearning* (RMU). ICML 2024. [arXiv:2403.03218](https://arxiv.org/abs/2403.03218).
+30. Aengus Lynch, Phillip Guo, Aidan Ewart, Stephen Casper, Dylan Hadfield-Menell. *Eight Methods to Evaluate
+    Robust Unlearning in LLMs*. 2024. [arXiv:2402.16835](https://arxiv.org/abs/2402.16835).
+31. Jakub Łucki, Boyi Wei, Yangsibo Huang, Peter Henderson, Florian Tramèr, Javier Rando. *An Adversarial
+    Perspective on Machine Unlearning for AI Safety*. 2024.
+    [arXiv:2409.18025](https://arxiv.org/abs/2409.18025).
+32. Kevin Meng, David Bau, Alex Andonian, Yonatan Belinkov. *Locating and Editing Factual Associations in
+    GPT* (ROME). NeurIPS 2022. [arXiv:2202.05262](https://arxiv.org/abs/2202.05262).
+33. Kevin Meng, Arnab Sen Sharma, Alex J. Andonian, Yonatan Belinkov, David Bau. *Mass-Editing Memory in a
+    Transformer* (MEMIT). ICLR 2023. [arXiv:2210.07229](https://arxiv.org/abs/2210.07229).
+34. Junfeng Fang, Houcheng Jiang, Kun Wang, Yunshan Ma, Jie Shi, Xiang Wang, Xiangnan He, Tat-Seng Chua.
+    *AlphaEdit: Null-Space Constrained Knowledge Editing for Language Models*. ICLR 2025.
+    [arXiv:2410.02355](https://arxiv.org/abs/2410.02355).
+35. Roi Cohen, Eden Biran, Ori Yoran, Amir Globerson, Mor Geva. *Evaluating the Ripple Effects of Knowledge
+    Editing in Language Models* (RippleEdits). TACL 2024.
+    [arXiv:2307.12976](https://arxiv.org/abs/2307.12976).
+36. Dawid J. Kopiczko, Tijmen Blankevoort, Yuki M. Asano. *VeRA: Vector-based Random Matrix Adaptation*.
+    ICLR 2024. [arXiv:2310.11454](https://arxiv.org/abs/2310.11454).
+37. Brian Lester, Rami Al-Rfou, Noah Constant. *The Power of Scale for Parameter-Efficient Prompt Tuning*.
+    EMNLP 2021. [arXiv:2104.08691](https://arxiv.org/abs/2104.08691).
