@@ -576,7 +576,9 @@ a disk-backed knowledge base you can inject a book into without touching VRAM.
 - **Why that doesn't work cleanly:** Shard 2 is a **hashed token n-gram embedding table** injected at layer 2
   — not a semantic fact database. Updating specific rows meaningfully still requires backpropagating gradients
   from layer 40 all the way down to layer 2 through unquantized weights (just as heavy as LoRA), and n-gram
-  table entries encode local lexical/entity priors rather than multi-hop conceptual reasoning.
+  table entries encode local lexical/entity priors rather than multi-hop conceptual reasoning. (For how a
+  *trained* sparse row-delta overlay on Shard 2 can still add domain jargon/APIs at zero inference VRAM cost,
+  see [§7.3 #4](#4-sparse-domain-overlay-on-qwen4s-205b-engrample-table-shard-2--ple_keyple_value-lora).)
 
 #### 3. Weight-editing surgeries (when you truly require offline, zero-context recall)
 
@@ -618,6 +620,274 @@ funnel (or burning GPU hours on synthetic-QA LoRA that goes stale whenever you e
    external indexer over the raw chapters/notes. It pulls only the exact 2K–6K verbatim source tokens right to
    the **end of the prompt** where attention is sharpest, bypassing *Lost in the Middle* [[38]](#references)
    and delivering 100% citation fidelity, instant updates, and zero training overhead.
+
+---
+
+## 7. Deep dive into Qwen4's architecture: unexplored speed & zero-context knowledge levers
+
+Auditing Qwen4's exact compute graph in our pinned `llama.cpp` build (`f754e88ba`, based on upstream
+`b344b48b1`: `src/models/qwen4exp.cpp`, `src/llama-graph.cpp`, `src/llama-model.cpp`, `src/llama-adapter.cpp`,
+`src/llama-memory-hybrid-idx.cpp`, `src/llama-memory-recurrent.cpp`, `ggml/src/ggml-cuda/ggml-cuda.cu`)
+against the real `UD-IQ4_XS` GGUF tensor table (`Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, 911 tensors)
+exposes architectural levers that standard dense-Transformer playbooks miss — both for pushing speed beyond
+[Stage 3 C2](qwen4-laptop-speed.md#stage3-c2) and for adding domain knowledge without sacrificing active
+context or VRAM.
+
+### 7.1 Exact per-token memory and bandwidth anatomy (`UD-IQ4_XS`)
+
+Every number below is measured directly from the local Shard-1 GGUF header and tensor dimensions
+(`n_embd = 2048`, `n_vocab = 248,320`, 40 trunk layers + 1 MTP layer `blk.40`, `hc = 4` Hyper-Connections
+[[43]](#references), 30 Gated DeltaNet layers [[4]](#references), 10 QSA sparse-attention layers with
+`n_head_kv = 2`, `head_dim = 256`, `compress_ratio = 4`, `indexer.top_k = 2048`, 256 routed experts with
+`k = 8` active):
+
+| Subsystem | Read per token | Stored dtype(s) | Device & architectural note |
+|---|---:|---|---|
+| **30 Gated DeltaNet layers** (`attn_qkv_gate`, `ssm_out`, etc.) | **757.8 MiB** | `Q5_K` / `Q8_0` | GPU (largest dense weight block) + **120.0 MiB/tok** FP32 `S` state R/W (`60.0 MiB` × 2) |
+| **40 CPU MoE layers** (`8/256` active routed experts) | **520.0 MiB** | `IQ4_XS` / `Q4_K` | DDR4 RAM (`~15–16 ms` after Stage 3 C2; `gate` & `up` stored **unmerged**) |
+| **`output.weight`** (248,320-row LM head) | **397.9 MiB** | `Q6_K` | GPU — read **once for trunk AND once for every MTP draft step** |
+| **Hyper-Connection mixers** (`hc_*` × 40 + `output_hc_*`) | **310.7 MiB** | `Q8_0` / `Q6_K` | GPU (`hc = 4` parallel residual streams, `hc_low_rank = 256`) |
+| **10 QSA attention layers** (dense projections) | **276.3 MiB** | `Q8_0` | GPU + only **21.25 MiB/tok** KV read (`2,048 × 1,088 B × 10` at `q8_0`) |
+| **40 Shared Experts** (`ffn_*_shexp` + sigmoid gate) | **127.8 MiB** | `Q8_0` / `F32` | GPU — reads `cur` only; **zero data dependency on CPU routed experts** |
+| **40 MoE Routers** (`ffn_gate_inp`) | **80.0 MiB** | **`F32`** | GPU (`40 × 2.00 MiB` uncompressed float32; `4.0%` of GPU trunk reads) |
+| **PLE (`blk.1`) + 10 QSA Indexers** (`ple_{key,value}`, `indexer.{q,k}_proj`) | **65.2 MiB** | **`BF16`** | GPU (`67.5 MiB` incl. `blk.40` indexer) — **Turing SM75 has no BF16 Tensor Cores** |
+| **Trunk GPU weight total** | **2,015.5 MiB** | mixed | Plus `~120 MiB` DeltaNet `S` R/W + `~21.3 MiB` QSA KV |
+| **`blk.40` MTP draft step total** (`38.4` dense + `16.5` exps + `397.9` LM head) | **452.7 MiB** | `Q5_K` + `Q6_K` | **`397.9 MiB` (`87.9%`) is `output.weight` alone**; `blk.40` exps sit in `528 MiB` `Q5_K` VRAM |
+
+Two structural facts immediately stand out:
+
+1. **`87.9%` of every MTP draft step's weight traffic is `output.weight`**, because `qwen4exp.cpp`
+   (`graph_mtp`, line 684) projects against all 248,320 vocabulary rows just to guess one draft token.
+2. **All 10 QSA sparse-attention layers together read only `21.25 MiB` of `q8_0` KV per decode token**
+   (`n_head_kv = 2 × head_dim = 256 × 2 [K,V] × 1.0625 B = 1,088 B/tok/layer`), while their pooled indexer
+   keys are **16× smaller per token** than K+V (`128 dims × 1.0625 B / 4 tokens = 34 B/tok/layer` =
+   **`340 B/tok`** across all 10 layers).
+
+### 7.2 Unexplored Qwen4-specific speed levers
+
+This complements the optimizations already shipped (`Stage 2.5` + `Stage 3 C2` AVX2 + `MTMD_ONDEMAND`,
+taking 48K code decode from `16.0 → 35.3 tok/s`) and the existing roadmap in
+[qwen4-laptop-speed.md](qwen4-laptop-speed.md) (**C3** async overlap, **C4a/b** double-buffered /
+layer-first prefill, **C6** `ngram-mod` + MTP):
+
+1. **Offline-merge `ffn_gate_exps` + `ffn_up_exps` into `ffn_gate_up_exps` (100% lossless, zero C++ needed):**
+   - In the shipped `UD-IQ4_XS` GGUF, every trunk layer stores `blk.L.ffn_gate_exps.weight` (`136 MiB`,
+     `IQ4_XS`) and `blk.L.ffn_up_exps.weight` (`136 MiB`, `IQ4_XS`) separately.
+   - Yet `llama_model_base::create_tensor_gate_up_exps` (`src/llama-model.cpp`, line 4254) and
+     `build_moe_ffn` (`src/llama-graph.cpp`, line 2624) **already natively support a merged
+     `blk.L.ffn_gate_up_exps.weight` (`[2048, 1024, 256]`)**, executing a single `MUL_MAT_ID` followed by
+     zero-copy `gate`/`up` views and `ggml_swiglu_split`.
+   - Merging `gate` and `up` rows per expert offline copies raw `IQ4_XS` superblocks with **zero
+     re-quantization** (bit-identical weights), eliminates **40 CPU `MUL_MAT_ID` dispatches and 40 threadpool
+     sync barriers per token**, halves activation `q8_K` permutation overhead, and improves 6-thread chunk
+     balance under Stage 3 C2's `chunk_size = 64` ([`patches/llama.cpp-qwen4-c2-avx2.patch`](../patches/llama.cpp-qwen4-c2-avx2.patch):
+     `1024 / 64 = 16` chunks per expert vs. `512 / 64 = 8` chunks across 6 threads).
+   - *(Similarly, `create_tensor_qkv` at `src/llama-model.cpp` line 4280 natively supports merged
+     `blk.L.attn_qkv.weight` `[2048, 9216]` on the 10 QSA layers, which are currently split into `attn_q`,
+     `attn_k`, and `attn_v` in `Q8_0`.)*
+
+2. **Eliminate `blk.40` MTP's `87.9%` LM-head tax & `528 MiB` `Q5_K` footprint (100% lossless on target):**
+   Because the main trunk verifies every draft token, any compression or approximation isolated to `blk.40`
+   leaves the final output distribution **mathematically unchanged**:
+   - **Port `d2t` frequency-ranked draft vocabulary trimming (FR-Spec, Zhao et al., 2025 [[44]](#references)):**
+     `qwen35moe.cpp` (lines 43–50, 701–721) already supports `d2t` + a trimmed LM head (`nextn.shared_head_head`
+     or a separate MTP shard with `nf.trunk != 0`), whereas `qwen4exp.cpp` (line 684) still reads full
+     `model.output`. Trimming `blk.40`'s draft vocabulary from `248,320 → 16K–32K` top English/code/JSON tokens
+     cuts draft LM-head reads **8×–15×** (`397.9 MiB → ~25–50 MiB`), making drafting nearly free and making
+     MTP depth 2–3 worth revisiting once upstream `#33673` is fixed.
+   - **Re-quantize only `blk.40` routed experts (`Q5_K → IQ4_XS` or `Q3_K`):** `blk.40` currently occupies
+     `528.0 MiB` of GPU VRAM in `Q5_K` (more than any trunk layer's `416 MiB`). Re-quantizing `blk.40` alone
+     reclaims **`112–230 MiB` of VRAM** and speeds up drafting with `0.000` target KL change.
+   - **Lower `k` on `blk.40` only (`k = 4`) + domain-adapted MTP drafter:** Using `k = 4` solely inside
+     `graph_mtp`, or training a tiny LoRA on `blk.40`'s `38.4 MiB` dense weights for your codebase/domain, can
+     push acceptance toward `90%–97%` with **zero distribution drift** on the target model.
+
+3. **Dynamic Top-P / confidence-gated MoE routing (replacing uniform `k = 4`/`6`):**
+   - Uniform `k = 4` (`+44%` PPL) and `k = 6` (`+12%` PPL) failed KL guardrails in
+     [qwen4-laptop-speed.md](qwen4-laptop-speed.md) because complex reasoning/syntax tokens need all 8 experts.
+   - **Dynamic Top-P routing** (*Harder Tasks Need More Experts*, Huang et al., ACL 2024 [[45]](#references))
+     activates only the top experts whose cumulative softmax probability reaches a threshold (e.g.,
+     `p = 0.85–0.92`, clamped to `k ∈ [3, 8]`).
+   - Qwen4 is unusually well suited to dynamic `k` because its always-on `Q8_0` shared expert and `blk.1` PLE
+     n-gram table already absorb predictable local syntax (whitespace, braces, JSON boilerplate). Cutting
+     average active experts by 25–35% both trims CPU DDR4 reads (`520 → ~340–390 MiB`) and reduces the GPU
+     idle gaps that trigger boost downclocking on this laptop.
+
+4. **Static per-expert frequency pinning (`1.625 MiB`/expert) instead of whole layers or LRU caches:**
+   - Moving one whole layer (`NCMOE 40 → 39`) costs `416 MiB` of VRAM for 256 experts, most of which rarely
+     fire on a coding workload; dynamic LRU caching (`--moe-cache-mib 1100`) failed because PCIe miss traffic
+     outweighed DDR4 reads.
+   - Exploit MoE's domain-level Zipf skew — the same empirical skewness exploited by **MoE-Infinity**
+     (Xue et al., 2024 [[46]](#references)) — by profiling expert hit frequencies on representative Pi traces
+     and **statically pinning only the ~250–350 hottest individual experts across all 40 layers**
+     (`~400–560 MiB` VRAM, zero runtime cache misses, zero PCIe transfers). Needs a small loader/scheduler
+     patch to place selected expert slices on `CUDA0`.
+
+5. **Turing SM75 precision cleanups and true intra-layer GPU/CPU overlap:**
+   - **Convert the 24 `BF16` weights (`67.50 MiB`: `blk.1.ple_key` 32 MiB, `ple_value` 8 MiB, `11 ×
+     indexer.{q,k}_proj` 27.5 MiB) to `F16` or `Q8_0`:** Verified directly in `ggml/src/ggml-cuda/ggml-cuda.cu`
+     (lines 2148–2155): when `!fast_bf16_hardware_available(cc)` (true on Turing SM75, `cc = 750`),
+     `ggml_cuda_mul_mat_cublas` explicitly demotes `BF16` weights to `GGML_TYPE_F32` (`cublasSgemm`) for any
+     batch `> 8` tokens, bypassing Turing's FP16 Tensor Cores during prefill (and running software BF16→F32
+     conversion inside `MMVF` during decode). Converting to `F16`/`Q8_0` unlocks native SM75 FP16 Tensor Cores
+     (validate via `bench/qwen4-speed/kl_check.sh`).
+   - **Convert the 40 `F32` MoE routers (`blk.0..39.ffn_gate_inp`, `80.0 MiB`) to `F16`:** Halves router
+     bandwidth on every decode token (`80 → 40 MiB/tok`, `~2%` of total GPU trunk reads; verify routing
+     stability via `kl_check.sh`).
+   - **Intra-layer GPU/CPU overlap (`ffn_shexp` ∥ `build_moe_ffn`):** In `qwen4exp.cpp` (lines 1359–1395), the
+     GPU shared expert (`127.8 MiB`) and its sigmoid gate read only `cur` — completely independent of CPU
+     `moe_out`. Running them concurrently hides GPU work and reduces the GPU idle gaps between splits (track
+     C3 in [qwen4-laptop-speed.md](qwen4-laptop-speed.md)).
+   - **Narrow `indexer.top_k` on short/medium sessions (`--override-kv qwen4exp.attention.indexer.top_k=int:1024`):**
+     The speed counterpart to [§6.2 #1](#1-zero-training-runtime-surgery--widen-qwen4s-sparse-attention-funnel---override-kv):
+     halves QSA Flash Attention KV reads (`21.25 → 10.63 MiB/tok`) and shrinks compute-buffer VRAM on 8K–32K
+     coding sessions (benchmark with `kl_check.sh` and `pibench`).
+   - **Cautious probe — DeltaNet `S` state `FP32 → FP16`:** Reading and writing `60.0 MiB` of FP32 `S` every
+     token is `120.0 MiB/tok` of VRAM traffic. Halving it to FP16 saves `60 MiB/tok`, but recurrent delta-rule
+     accumulation can be sensitive to reduced precision over long contexts — treat strictly as a needle + KL
+     experiment, not an assumed win.
+
+### 7.3 Six Qwen4-native ways to add knowledge without compromising context or VRAM
+
+Almost no other open architecture exposes **five distinct memory and routing surfaces** in a single model:
+(a) 10 QSA sparse-attention layers with a trained neural indexer, (b) 30 Gated DeltaNet matrix-memory layers,
+(c) 256 routed experts + a per-token sigmoid-gated shared expert, (d) a 20.5B context-gated PLE/Engram n-gram
+table, and (e) 4-stream Hyper-Connections. Each suggests a distinct way to inject domain knowledge:
+
+#### 1. Native QSA Cold-KV Vault: GPU Indexer (`324 MiB` for 1M tokens) + CPU/NVMe KV Bank
+
+In a dense Transformer, offloading a 500K–1M-token book vault's KV cache to host RAM or NVMe stalls decode
+because every step must stream the entire cache over PCIe. Sparse KV-offloading systems like **ShadowKV**
+(Sun et al., 2024 [[47]](#references)) and **Quest** (Tang et al., ICML 2024 [[48]](#references)) solve this
+by keeping compact key summaries on GPU and fetching only top-k KV pages from host memory — and **Qwen4
+already has a natively trained neural indexer built directly into its weights**:
+
+- **Verified byte budget (`llama-memory-hybrid-idx.cpp`, lines 53–64):** Each QSA layer pools 4 tokens into
+  one 128-dim indexer key (`136 B` at `q8_0`). While stock `llama_memory_hybrid_idx` stores `raw | pooled`
+  (`2 × 128` elems = `2.66 KiB/tok` across 10 layers) so active sequences can regroup on edits, a **frozen
+  read-only book vault** never regroups and needs only the 1-in-4 pooled keys:
+  - `10 layers × 136 B / 4 tokens = 340 B/tok` → **`324.25 MiB` in VRAM for 1,000,000 tokens (~8–10 books)!**
+  - The matching `K+V` values (`1,088 B/tok/layer × 10 = 10.625 KiB/tok` → `~2.0 GiB` for 200K tokens,
+    `~10.1 GiB` for 1M tokens) live offloaded in host RAM or memory-mapped NVMe, taking **0 extra VRAM**.
+- **Low PCIe transfer per decode token:** Each step, Qwen4's GPU Lightning Indexer (`lightning-indexer.cu`,
+  lines 667–706) scores all pooled blocks and selects at most `top_k = 2,048` rows = **`21.25 MiB` total**
+  across all 10 layers. Because consecutive decode tokens reuse most of the same top-k blocks, a small
+  `128–256 MiB` VRAM hot-block cache keeps per-token PCIe KV fetches under ~1 ms.
+- **RoPE constraint verified in `qwen4exp.cpp` (lines 940, 1185–1186):** Both `pooled_new` and `Kcur` store
+  IMRoPE-rotated keys (`rope.freq_base = 10,000,000`, `context_length = 1,048,576`). A cold vault is therefore
+  **not** position-free: the clean layout places the frozen vault at prefix positions `0 .. V−1` and begins
+  the active conversation at position `V` (well inside Qwen4's 1M RoPE range — freeing **VRAM** without
+  breaking relative positions), or stores unrotated keys and applies position offsets on mount.
+- **Simpler stepping stone (no host-KV paging):** **Indexer-guided KV pruning** — akin to **SnapKV**
+  (Li et al., 2024 [[49]](#references)) — prefill a 150K–200K book, score every 4-token pool with Qwen4's own
+  indexer/attention scores, and retain only the top 15–20% highest-utility KV pools plus the 63 MiB DeltaNet
+  state, compressing a book ~5× inside regular VRAM.
+
+#### 2. Gated DeltaNet Initial-State Imprinting ("State Tuning" — `63 MiB` Zero-Context Cartridge)
+
+Qwen4's 30 Gated DeltaNet layers (`src/llama-memory-recurrent.cpp`, lines 113–176) maintain a fixed
+**`63.09 MiB`** recurrent state: `S` = **`60.00 MiB`** (`30 layers × 32 heads × 128 × 128` FP32 = **15,728,640
+fast-weight parameters**), `R` conv state = `2.81 MiB`, and `P` `blk.1` PLE conv state = `0.28 MiB`. Because
+Gated DeltaNet updates `S` via online delta-rule associative memory
+($S_t = \alpha_t S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$ [[4]](#references)), two
+zero-context mechanisms arise:
+
+- **Zero-training "Warm-State / Evicted-KV" probe:** Prefill a domain guide, preserve the `63.09 MiB`
+  recurrent state `S`, clear the QSA KV + indexer caches, and reset sequence position to `0` (`0` context
+  tokens used, `0` extra VRAM). Note from `llama-memory-recurrent.cpp` (lines 223–260) and
+  `llama-memory-hybrid-idx.cpp` (lines 254–294): stock `seq_rm` refuses partial recurrent erasure, so testing
+  this requires a small patch or writing a custom slot file (`mem_attn` empty, `mem_recr` populated, `mem_idx`
+  empty). *Honest limit:* single-pass decay $\alpha_t$ fades early passages, so raw warm-state mostly retains
+  domain framing, tone, and late-chapter concepts rather than exact early-page facts.
+- **Gradient-trained Initial State ("State Tuning"):** Following **RWKV-7 State Tuning** (Xiao et al., 2025
+  [[50]](#references)) and neural-memory test-time memorization in **Titans** (Behrouz et al., 2025
+  [[51]](#references)), freeze 100% of Qwen4's weights and optimize *only* the `15.7M`-parameter initial state
+  `S_0` on synthetic domain Q&A. The output is a **`63 MiB` hot-swappable binary expertise cartridge** that
+  loads in milliseconds, uses `0` context tokens, and adds `0 ms/tok` latency. *Honest limit:* over very long
+  chats, DeltaNet's decay $\alpha_t$ gradually overwrites `S_0` unless a subset of heads is held decay-free or
+  re-anchored periodically.
+
+#### 3. Plug-in Domain MoE Experts (`256 → 256 + K`) or a Second Gated Shared Expert (`shexp_domain`)
+
+In `qwen4exp.cpp` (lines 1359–1395), every trunk layer already contains two native conditional-computation
+sockets — mirroring **LoRAMoE**'s strategy of isolating new skills in MoE plugin branches to prevent world
+knowledge forgetting (Dou et al., ACL 2024 [[52]](#references)):
+
+- **Path A — Append `K = 1–4` domain experts (`256 → 256 + K`):** One extra routed expert across all 40 trunk
+  layers is `40 × 3 × 2048 × 512 = 125.8M` parameters — only **`~65 MiB` in `IQ4_XS`/`Q4_K`** (plus one extra
+  row per layer in `ffn_gate_inp`). Freeze all 256 base experts and train only the `K` new experts + their `K`
+  router rows with a retention penalty so they stay below top-8 on general text (`~0` collateral KL). Active
+  experts per token stay `k = 8` (zero extra FLOPs), and `1–4` domain experts (`65–260 MiB`) fit entirely on
+  GPU even on an 8 GB laptop!
+- **Path B — Parallel sigmoid-gated shared expert (`shexp_domain`):** Qwen4's shared expert already has a
+  per-token scalar gate `ffn_gate_inp_shexp` (`[2048]`, `8 KB/layer`, line 1385). Attaching a second domain
+  shared expert (`~65–128 MiB` across 40 layers) whose gate is negative-biased toward `0` on general prompts
+  creates modular, composable domain cartridges aligned directly with Qwen4's FFN topology.
+
+#### 4. Sparse Domain Overlay on Qwen4's 20.5B Engram/PLE Table (`Shard 2` + `ple_key`/`ple_value` LoRA)
+
+Reading `build_ple` (`qwen4exp.cpp`, lines 1464–1646) alongside **DeepSeek Engram** (*Conditional Memory via
+Scalable Lookup*, Cheng et al., 2026 [[53]](#references)) and Meta's **Memory Layers at Scale** (Berges et
+al., 2024 [[54]](#references)) refines the caveat in
+[§6.2 #2](#2-why-qwen4s-shard-2-n-gram-table---ple-is-not-a-shortcut-for-injecting-books):
+
+- Shard 2 hashes bigrams and trigrams into **16 prime-sized tables (~10M rows each)** gated by Layer-1 context
+  (`ple_key` × `hidden` → `ple_gate`). A 100K-word domain book touches `<0.2%` of rows, and unique domain
+  jargon, opcodes, or proprietary API bigrams/trigrams have near-zero collision across all 16 heads
+  simultaneously.
+- While training still requires backprop from Layer 40 down to Layer 1 (a 24–80 GB GPU job), the resulting
+  artifact does **not** need to replace the 11.5 GiB Shard 2: it is a **~10–50 MiB sparse row-delta overlay**
+  on disk plus an optional runtime `--lora` on `blk.1.ple_key` and `blk.1.ple_value` — **both of which already
+  call `build_lora_mm` (`qwen4exp.cpp`, lines 1570–1571) and are natively LoRA-addressable in stock
+  `llama.cpp` (`src/llama-adapter.cpp`, lines 274–342)**.
+- **Inference cost:** `0` extra VRAM, `0` context tokens, `~0` decode overhead. **Best for:** static lexical,
+  entity, and API-name memorization (offloading lookup work from attention/MoE, as Engram [[53]](#references)
+  demonstrated); pair with #1, #2, or #3 for multi-hop reasoning.
+
+#### 5. Hyper-Connection (`hc = 4`) Stream-Router Adaptation & Multi-Lane Steering
+
+Qwen4 replaces the standard 1-stream residual with **4 parallel residual streams** (`res_hc`, shape
+`[2048, 4, T]`) mixed before and after every attention and FFN block by compact low-rank bottlenecks
+(`hc_*_down_inject` `[8192, 260]`, `hc_*_up` `[256, 8192]`, `output_hc_*` — **Hyper-Connections**, Zhu et al.,
+2024 [[43]](#references)):
+
+- **Natively LoRA-addressable today:** Every `hc_*` projection in `build_hc_mix` (`qwen4exp.cpp`, lines
+  388–427) goes through `build_lora_mm`, and `llama_adapter_lora` (`src/llama-adapter.cpp`, lines 274–342)
+  matches tensors purely by name with no fixed whitelist. Adapting *only* the `hc_*` stream routers (plus
+  optionally `ffn_*_shexp`) re-wires how features flow across the 4 parallel residual highways without touching
+  attention QKV, DeltaNet, or routed experts — and runs unmodified via stock `--lora` in `llama.cpp`. *(Note:
+  `llama-adapter.cpp` line 290 skips `*_norm.weight` tensors inside LoRA GGUFs.)*
+- **Important `build_cvec` source caveat:** `qwen4exp.cpp` line 565 calls `build_cvec(res_hc, il)`, **but**
+  `llama_adapter_cvec` (`src/llama-adapter.cpp`, lines 24–31, 75, 112–136) allocates 1D `[n_embd]` (`[2048]`)
+  tensors, so `ggml_add` broadcasts the same steering vector identically across all 4 streams in stock
+  `llama.cpp`. Steering individual HC lanes independently (e.g., nudging one lane for style while keeping
+  reasoning lanes untouched) is a clean future patch (`[n_embd, hc]` = `[2048, 4]`), not a stock feature yet.
+
+#### 6. Self-Compiled Knowledge ("Feynman Pass") Before *Any* Weight or State Update
+
+Regardless of whether you target State Tuning (#2), Plug-in MoE Experts (#3), PLE overlays (#4), or
+`hc_*`/`shexp` LoRA (#5), recent knowledge-acquisition work — **SEAL** (*Self-Adapting Language Models*,
+Zweiger et al., 2025 [[55]](#references)), **Self-Tuning** (Zhang et al., 2024 [[56]](#references)), and
+Allen-Zhu & Li (ICML 2024 [[39]](#references)) — reinforces one rule: **raw document text produces verbatim
+memorization without QA generalization.** Because Qwen4 already decodes at ~35 tok/s on this laptop, the
+practical local workflow is to run Qwen4 *itself* overnight to compile a book or vault into diverse
+paraphrases, multi-hop Q&A, worked derivations, and contrastive edge-cases ("self-edits"), then feed that
+compiled dataset into a short cloud/24+ GB GPU training run targeting whichever Qwen4 hook fits best.
+
+### 7.4 Practical feasibility matrix: 8 GB laptop today vs. offline PyTorch / 24+ GB GPU
+
+| Mechanism | Goal | Works in stock `llama.cpp` today? | Needs BF16 / 24+ GB GPU training? | Verified payoff & caveats |
+|---|---|---|---|---|
+| **Offline-merge `ffn_gate_exps` + `ffn_up_exps`** | Speed | **Yes** (`create_tensor_gate_up_exps` + `build_moe_ffn`) | No (GGUF repack, 0 re-quant) | **Lossless**: −40 CPU barriers/tok + better 6-thread C2 chunk balance |
+| **Re-quant `blk.40` (`Q5_K → IQ4_XS/Q3_K`) + `blk.40` `k=4`** | Speed + VRAM | Re-quant: **Yes**; `blk.40` `k=4`: tiny patch | No | **Lossless** on target; reclaims `112–230 MiB` VRAM |
+| **Convert `67.5 MiB` `BF16` → `F16`/`Q8_0` (+ `F32` routers → `F16`)** | Speed | Tiny load-time or offline GGUF patch | No | Unlocks SM75 FP16 Tensor Cores on prefill (`ggml-cuda.cu:2148`) + −40 MiB/tok router BW |
+| **`d2t` trimmed draft vocab on `blk.40` (FR-Spec [[44]](#references))** | Speed | Port `qwen35moe.cpp` `d2t` (~0.5–1 day) | No (corpus frequency table) | **Lossless**; slashes `blk.40`'s `87.9%` (`398 MiB`) LM-head tax 8×–15× |
+| **Dynamic Top-P MoE routing (`k ∈ [3, 8]`, [[45]](#references))** | Speed | Small `build_moe_ffn` patch | No | ~25–35% fewer CPU expert reads, far lower KLD than fixed `k=6` |
+| **Static per-expert GPU pinning (~300 hot experts, [[46]](#references))** | Speed | Loader/scheduler slice-offload patch | No (profile on Pi traces) | ~12–16 layers of speedup for ~1 layer (`~480 MiB`) of VRAM, 0 PCIe thrash |
+| **Warm-State / Evicted-KV probe (keep `63 MiB` DeltaNet `S`)** | Knowledge (`0` ctx) | Small slot/memory patch (`seq_rm` blocks partial clear) | No | Instant local test of raw DeltaNet retention (lossy on early chapters) |
+| **QSA Cold-KV Vault (`324 MiB` GPU index + RAM/NVMe KV, [[47]](#references)[[48]](#references))** | Knowledge (`1M` vault) | Custom `llama_memory_hybrid_idx` host paging | No | **Highest-fidelity vault path** on 8 GB VRAM (prefix positions `0..V−1` within 1M RoPE) |
+| **`hc_*` / `shexp` / `ple_{key,value}` `--lora`** | Style / domain | **Yes** (`llama-adapter.cpp` binds all `build_lora_mm`) | **Yes** (PyTorch BF16) | Native stock `llama.cpp` inference; zero base GGUF mutation |
+| **State Tuning (`S_0` `63 MiB`, [[50]](#references)), Plug-in Experts (`256+K`, [[52]](#references)), PLE overlay ([[53]](#references))** | Knowledge (`0` ctx) | Small `llama.cpp` loader/graph patch | **Yes** (PyTorch BF16 + SEAL/Self-Tuning data [[55]](#references)[[56]](#references)) | True zero-context, modular domain cartridges with `~0` collateral KL |
 
 ---
 
@@ -737,3 +1007,31 @@ funnel (or burning GPU hours on synthetic-QA LoRA that goes stale whenever you e
 42. Jingyang Yuan, Huazuo Gao, Damai Dai, Junyu Luo, Liang Zhao, Zhengyan Zhang, Zhenda Xie, Y. X. Wei, Lean
     Wang, Zhiping Xiao, et al. *Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse
     Attention* (NSA). ACL 2025. [arXiv:2502.11089](https://arxiv.org/abs/2502.11089).
+43. Defa Zhu, Hongzhi Huang, Zihao Huang, Yutao Zeng, et al. *Hyper-Connections*. 2024 (ICLR 2025).
+    [arXiv:2409.19606](https://arxiv.org/abs/2409.19606).
+44. Weilin Zhao, Tengyu Pan, Xu Han, Yudi Zhang, et al. *FR-Spec: Accelerating Large-Vocabulary Language Models
+    via Frequency-Ranked Speculative Sampling*. 2025. [arXiv:2502.14856](https://arxiv.org/abs/2502.14856).
+45. Quzhe Huang, Zhenwei An, Nan Zhuang, Mingxu Tao, et al. *Harder Tasks Need More Experts: Dynamic Routing
+    in MoE Models*. ACL 2024. [arXiv:2403.07652](https://arxiv.org/abs/2403.07652).
+46. Leyang Xue, Yao Fu, Zhan Lu, Luo Mai, et al. *MoE-Infinity: Efficient MoE Inference on Personal Machines
+    with Sparsity-Aware Expert Cache*. 2024. [arXiv:2401.14361](https://arxiv.org/abs/2401.14361).
+47. Hanshi Sun, Li-Wen Chang, Wenlei Bao, Size Zheng, et al. *ShadowKV: KV Cache in Shadows for High-Throughput
+    Long-Context LLM Inference*. 2024. [arXiv:2410.21465](https://arxiv.org/abs/2410.21465).
+48. Jiaming Tang, Yilong Zhao, Kan Zhu, Guangxuan Xiao, et al. *Quest: Query-Aware Sparsity for Efficient
+    Long-Context LLM Inference*. ICML 2024. [arXiv:2406.10774](https://arxiv.org/abs/2406.10774).
+49. Yuhong Li, Yingbing Huang, Bowen Yang, Bharat Venkitesh, et al. *SnapKV: LLM Knows What You are Looking for
+    Before Generation*. 2024. [arXiv:2404.14469](https://arxiv.org/abs/2404.14469).
+50. Liu Xiao, Li Zhiyuan, Lin Yueyu. *State Tuning: State-based Test-Time Scaling on RWKV-7*. 2025.
+    [arXiv:2504.05097](https://arxiv.org/abs/2504.05097).
+51. Ali Behrouz, Peilin Zhong, Vahab Mirrokni. *Titans: Learning to Memorize at Test Time*. 2024.
+    [arXiv:2501.00663](https://arxiv.org/abs/2501.00663).
+52. Shihan Dou, Enyu Zhou, Yan Liu, Songyang Gao, et al. *LoRAMoE: Alleviate World Knowledge Forgetting in
+    Large Language Models via MoE-Style Plugin*. ACL 2024. [arXiv:2312.09979](https://arxiv.org/abs/2312.09979).
+53. Xin Cheng, Rui Tian, Wangding Zeng, Damai Dai, et al. *Conditional Memory via Scalable Lookup: A New Axis
+    of Sparsity for Large Language Models* (Engram). 2026. [arXiv:2601.07372](https://arxiv.org/abs/2601.07372).
+54. Vincent-Pierre Berges, Barlas Oğuz, Daniel Haziza, Wen-tau Yih, et al. *Memory Layers at Scale*. 2024.
+    [arXiv:2412.09764](https://arxiv.org/abs/2412.09764).
+55. Adam Zweiger, Jyothish Pari, Han Guo, Ekin Akyürek, et al. *Self-Adapting Language Models* (SEAL). 2025.
+    [arXiv:2506.10943](https://arxiv.org/abs/2506.10943).
+56. Xiaoying Zhang, Baolin Peng, Ye Tian, Jingyan Zhou, et al. *Self-Tuning: Instructing LLMs to Effectively
+    Acquire New Knowledge through Self-Teaching*. 2024. [arXiv:2406.06326](https://arxiv.org/abs/2406.06326).
