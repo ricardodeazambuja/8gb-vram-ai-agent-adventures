@@ -175,7 +175,7 @@ cfg = {"providers": {"bench": {
 # A template that accepts only some reasoning_effort levels (Qwen4: low/high/xhigh/off) needs pi's
 # thinkingLevelMap, or pi's default "medium" is rejected with HTTP 400: copy it from our provider config.
 # Only for the models listed here, so earlier scores (Spark's map turns medium into high) stay comparable.
-NEEDS_MAP = {"qwen4-35b-a3b"}
+NEEDS_MAP = {"qwen4-35b-a3b", "qwen4-35b-a3b-obliterated"}
 for m in json.load(open(provider)).get("models", []):
     if m.get("id") == mid and mid in NEEDS_MAP and "thinkingLevelMap" in m:
         cfg["providers"]["bench"]["models"][0]["thinkingLevelMap"] = m["thinkingLevelMap"]

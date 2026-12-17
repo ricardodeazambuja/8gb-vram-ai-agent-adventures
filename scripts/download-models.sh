@@ -33,6 +33,8 @@
 #            UD-IQ3_XXS/ first and it's only verified), for the speed investigation (docs/qwen4-laptop-speed.md)
 #   qwen4mtp Unsloth's standalone Qwen4 MTP head (Q8_0, an extra shard) and DFlash drafter (Q8_0, -md), same use
 #   qwen4codemtp  beanscrack's self-distilled coding MTP head for Qwen4 (BF16, 3.8 GB; not the 44.7 GB model), same use
+#   qwen4oblit    Qwen4-35B-A3B-OBLITERATED UD-IQ4_XS (PersonneAdmin Unsloth-recipe drop-in + MTP: 20.5 GB shard 1 +
+#                 the same 11.5 GB n-gram table — hard-link qwen4's shard 2 first and it's only verified; reuse qwen4 mmproj)
 #   lfm25    LFM2.5-24B-A2B QAD Q4_0 (LiquidAI, ~13.6 GB) — conv/attention hybrid MoE, 2B active;
 #            Q4_0 trained with quantization-aware distillation (docs/models/lfm2.5-24b-a2b.md)
 #   gemma    Gemma 4 26B-A4B QAT UD-Q4_K_XL + its MTP head (unsloth, ~14.5 GB; the file we measured: revision
@@ -69,7 +71,7 @@
 #
 # Usage:
 #   bash scripts/download-models.sh              # the default pair: qwen36 distill
-#   bash scripts/download-models.sh distill      # just one (qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)
+#   bash scripts/download-models.sh distill      # just one (qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | qwen4oblit | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)
 #
 # Overrides: ENV_NAME (env with huggingface_hub, default llamacpp), FOLLOW_MAIN=1.
 #
@@ -101,6 +103,7 @@ MODELS=(
   "qwen4iq3|unsloth/Qwen4-35B-A3B-GGUF|3260a77d6f04ad2a5b227b1915b6a1d148140fad|qwen4-35b-a3b|UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:baf836c679dd4613b4a91948a70e9aa7ca7ce4f5195083f9e46b60b6c0cd9f30 UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
   "qwen4mtp|unsloth/Qwen4-35B-A3B-GGUF|3260a77d6f04ad2a5b227b1915b6a1d148140fad|qwen4-35b-a3b|MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf:09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6 MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf:641fb7844ce537112ac48b6a73d24dc5069eddb206e8a4f9e2fe21511640546c"
   "qwen4codemtp|beanscrack/Qwen4-35B-A3B-NVFP4-GGUF|ee79bfa87ba481fb09a5ddf50de5a3cccd13192e|qwen4-35b-a3b/codemtp|Qwen4-35B-A3B-MTP-coding-BF16.gguf:aedab74cd9c4bfc5607eedfba530678a018daff1c955d4a904d9a862f9ac833b"
+  "qwen4oblit|PersonneAdmin/Qwen4-35B-A3B-OBLITERATED-GGUF|acde1b84d9f59c85ab58fb7b6413633a23a6b685|qwen4-35b-a3b-obliterated|UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf:eb26c602aeb8bc88f0092f5409366cf023492c4c7db3ed98fcd81e1ad8ce26d4 UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00002-of-00002.gguf:419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
   "lfm25|LiquidAI/LFM2.5-24B-A2B-GGUF|0912d33141f77e10705345a6732bfd83f0252fdc|lfm2.5-24b-a2b|LFM2.5-24B-A2B-QAD-Q4_0.gguf:d1c03f73ecaf61017d70419eec9e5dc0b05d50ae26c23d522829b934fbabf8a5"
   "gemma|unsloth/gemma-4-26B-A4B-it-qat-GGUF|c1f25db7cf31985b52caa1db777eb72d17ca1c7c|gemma4-26b-a4b-qat|gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf:dcf179a91153e3a7ece792e48ef872180d9d6ef9b7677f0a0bd3e83cfe624d5e mtp-gemma-4-26B-A4B-it.gguf:62bd3af7f66c9308de9a5454233852f8c7324c93767e8dfb824ed45b9179864a"
   "gemmavis|unsloth/gemma-4-26B-A4B-it-GGUF|c099eb48e663fd284577b04978a94ffccb261841|gemma4-26b-a4b-qat|mmproj-BF16.gguf:41926ed5f1403cf5add23b0684992805ea6f97253096132e769e65646b8cef9d"
@@ -185,7 +188,7 @@ for want in "${WANT[@]}"; do
       fi
     done
   done
-  [ "$found" = 1 ] || { echo "ERROR: unknown model '$want' (use qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)"; FAIL=1; }
+  [ "$found" = 1 ] || { echo "ERROR: unknown model '$want' (use qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | qwen4oblit | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)"; FAIL=1; }
 done
 
 exit "$FAIL"
