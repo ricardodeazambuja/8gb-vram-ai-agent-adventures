@@ -1,0 +1,87 @@
+# Track B2 llama-bench Speed Sweep (2026-12-17T16:54:03-05:00)
+
+=== base_1 () ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        113.04 ± 3.08 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         28.84 ± 0.69 |
+
+build: f754e88ba (13235)
+
+=== topp90 (QWEN4_MOE_TOP_P=0.90 QWEN4_MOE_MIN_K=3 QWEN4_MOE_TOP_P_STATS=1) ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        117.86 ± 3.14 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         30.10 ± 0.06 |
+[QWEN4_MOE_TOP_P] stats: mean_k = 7.2653 (kept=203509 / token_layers=28011)
+
+build: f754e88ba (13235)
+
+=== topp85 (QWEN4_MOE_TOP_P=0.85 QWEN4_MOE_MIN_K=3 QWEN4_MOE_TOP_P_STATS=1) ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        121.22 ± 3.34 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         32.61 ± 0.09 |
+[QWEN4_MOE_TOP_P] stats: mean_k = 6.8617 (kept=192203 / token_layers=28011)
+
+build: f754e88ba (13235)
+
+=== topp80 (QWEN4_MOE_TOP_P=0.80 QWEN4_MOE_MIN_K=3 QWEN4_MOE_TOP_P_STATS=1) ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        125.38 ± 2.70 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         33.04 ± 0.27 |
+[QWEN4_MOE_TOP_P] stats: mean_k = 6.2918 (kept=176241 / token_layers=28011)
+
+build: f754e88ba (13235)
+
+=== statk7 (QWEN4_MOE_MAX_K=7 QWEN4_MOE_TOP_P_STATS=1) ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        112.53 ± 1.80 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         30.44 ± 0.41 |
+[QWEN4_MOE_TOP_P] stats: mean_k = 7.0000 (kept=196077 / token_layers=28011)
+
+build: f754e88ba (13235)
+
+=== statk6 (QWEN4_MOE_MAX_K=6 QWEN4_MOE_TOP_P_STATS=1) ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        128.36 ± 5.43 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         34.10 ± 0.06 |
+[QWEN4_MOE_TOP_P] stats: mean_k = 6.0000 (kept=168066 / token_layers=28011)
+
+build: f754e88ba (13235)
+
+=== statk5 (QWEN4_MOE_MAX_K=5 QWEN4_MOE_TOP_P_STATS=1) ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        146.21 ± 7.07 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         37.18 ± 0.06 |
+[QWEN4_MOE_TOP_P] stats: mean_k = 5.0000 (kept=140055 / token_layers=28011)
+
+build: f754e88ba (13235)
+
+=== base_2 () ===
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7785 MiB):
+  Device 0: NVIDIA GeForce RTX 2070 with Max-Q Design, compute capability 7.5, VMM: yes, VRAM: 7785 MiB
+| model                          |       size |     params | backend    | ngl |  n_cpu_moe | n_batch | n_ubatch | type_k | type_v |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ---------: | ------: | -------: | -----: | -----: | --: | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        101.23 ± 1.27 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.83 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         29.43 ± 0.24 |
+
+build: f754e88ba (13235)

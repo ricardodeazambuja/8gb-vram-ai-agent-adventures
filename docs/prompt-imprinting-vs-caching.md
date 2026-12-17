@@ -753,36 +753,41 @@ layer-first prefill, **C6** `ngram-mod` + MTP):
      sync barriers per token**, halves activation `q8_K` permutation overhead, and improves 6-thread chunk
      balance under Stage 3 C2's `chunk_size = 64` ([`patches/llama.cpp-qwen4-c2-avx2.patch`](../patches/llama.cpp-qwen4-c2-avx2.patch):
      `1024 / 64 = 16` chunks per expert vs. `512 / 64 = 8` chunks across 6 threads).
-   - *(Similarly, `create_tensor_qkv` at `src/llama-model.cpp` line 4280 natively supports merged
-     `blk.L.attn_qkv.weight` `[2048, 9216]` on the 10 QSA layers, which are currently split into `attn_q`,
-     `attn_k`, and `attn_v` in `Q8_0`.)*
+   - **Measured (2026-12-17, [qwen4-laptop-speed.md](qwen4-laptop-speed.md#track-a-gguf-sweep)):** Verified
+     via streaming zero-C++ repacker [`repack_qwen4_gguf.py`](../bench/qwen4-speed/repack_qwen4_gguf.py).
+     Isolated `gate+up` merge yielded **`+14.5%` `pp32`**, **`+9.4%` `pp64`**, **`+1.5%` `tg256`** (`Mean KLD 0.0454`);
+     combined with `attn_qkv` merge, `BF16/router→F16`, and `blk.40 Q3_K` re-quantization, it achieved
+     **`−88 MiB` peak VRAM below stock**, **`+7.1%–8.2%` long-context decode**, **`+1.8%–4.8%` long prefill**,
+     and **100% lossless quality** (deployed for `qwen4oblit` as `UD-IQ4_XS-fast`).
 
 2. **Eliminate `blk.40` MTP's `87.9%` LM-head tax & `528 MiB` `Q5_K` footprint (100% lossless on target):**
    Because the main trunk verifies every draft token, any compression or approximation isolated to `blk.40`
    leaves the final output distribution **mathematically unchanged**:
-   - **Port `d2t` frequency-ranked draft vocabulary trimming (FR-Spec, Zhao et al., 2025 [[44]](#references)):**
-     `qwen35moe.cpp` (lines 43–50, 701–721) already supports `d2t` + a trimmed LM head (`nextn.shared_head_head`
-     or a separate MTP shard with `nf.trunk != 0`), whereas `qwen4exp.cpp` (line 684) still reads full
-     `model.output`. Trimming `blk.40`'s draft vocabulary from `248,320 → 16K–32K` top English/code/JSON tokens
-     cuts draft LM-head reads **8×–15×** (`397.9 MiB → ~25–50 MiB`), making drafting nearly free and making
-     MTP depth 2–3 worth revisiting once upstream `#33673` is fixed.
-   - **Re-quantize only `blk.40` routed experts (`Q5_K → IQ4_XS` or `Q3_K`):** `blk.40` currently occupies
-     `528.0 MiB` of GPU VRAM in `Q5_K` (more than any trunk layer's `416 MiB`). Re-quantizing `blk.40` alone
-     reclaims **`112–230 MiB` of VRAM** and speeds up drafting with `0.000` target KL change.
-   - **Lower `k` on `blk.40` only (`k = 4`) + domain-adapted MTP drafter:** Using `k = 4` solely inside
-     `graph_mtp`, or training a tiny LoRA on `blk.40`'s `38.4 MiB` dense weights for your codebase/domain, can
-     push acceptance toward `90%–97%` with **zero distribution drift** on the target model.
+   - **Port `d2t` / BPE-prefix draft vocabulary trimming (FR-Spec, Zhao et al., 2025 [[44]](#references)) —
+     empirically tested (2026-12-17, NOT shipped):** Profiling Qwen4's `248,320`-token vocab revealed a hard
+     English/code-to-CJK cliff at token **`~95,744`** (`[0..95,744)` is ~96–97% ASCII; `[95,744..147,456)` is
+     `0%` ASCII pure CJK). Slicing rows `0..95,999` via zero-copy GPU `ggml_view_2d` cut `244.1 MiB` (`61.3%`)
+     of `blk.40`'s LM-head read (`+5.6%` at `885 MHz` clamp), **but** at normal `1,500–1,620 MHz` boost saved
+     `< 1 ms` (`+0.7–2.4%` prose, no net `ctx16k` gain) while excluding trailing special tokens (`<tool_call>` at
+     `248,058`) and non-English scripts. Only worth revisiting for MTP depth ≥ 2–3 or CPU-resident `blk.40`.
+   - **Re-quantize only `blk.40` routed experts (`Q5_K → Q3_K`) — empirically verified WIN (2026-12-17):**
+     Re-quantizing `blk.40` alone (`528 → 330 MiB`) reclaimed **`198 MiB` VRAM** (bringing the full Track A
+     repack to **`−88 MiB` below stock**) with **100% bit-exact greedy parity** (`6/6` prompts) and full code
+     MTP acceptance (`87–91%`).
+   - **Lower `k` on `blk.40` only (`k = 4`) — empirically verified lossless, negligible on GPU (`+0.9%`):**
+     Confirmed `100%` bit-exact parity and identical MTP acceptance (`94.6% / 70.5%`), but halving GPU-resident
+     `blk.40` experts (`16.5 → 8.25 MiB`) saved only ~`0.03 ms`/step (`+0.9%`).
 
-3. **Dynamic Top-P / confidence-gated MoE routing (replacing uniform `k = 4`/`6`):**
-   - Uniform `k = 4` (`+44%` PPL) and `k = 6` (`+12%` PPL) failed KL guardrails in
-     [qwen4-laptop-speed.md](qwen4-laptop-speed.md) because complex reasoning/syntax tokens need all 8 experts.
-   - **Dynamic Top-P routing** (*Harder Tasks Need More Experts*, Huang et al., ACL 2024 [[45]](#references))
-     activates only the top experts whose cumulative softmax probability reaches a threshold (e.g.,
-     `p = 0.85–0.92`, clamped to `k ∈ [3, 8]`).
-   - Qwen4 is unusually well suited to dynamic `k` because its always-on `Q8_0` shared expert and `blk.1` PLE
-     n-gram table already absorb predictable local syntax (whitespace, braces, JSON boilerplate). Cutting
-     average active experts by 25–35% both trims CPU DDR4 reads (`520 → ~340–390 MiB`) and reduces the GPU
-     idle gaps that trigger boost downclocking on this laptop.
+3. **Dynamic Top-P / confidence-gated MoE routing — empirically tested (2026-12-17) and REJECTED training-free:**
+   - Implemented env-gated Dynamic Top-P (`k ∈ [3, 8]`, Huang et al., ACL 2024 [[45]](#references)) alongside
+     Static Top-K controls in an isolated worktree ([qwen4-laptop-speed.md](qwen4-laptop-speed.md#track-b-cpp-sweep),
+     [`trackB2-kl-pareto-20261217.txt`](../bench/qwen4-speed/raw/trackB2-kl-pareto-20261217.txt),
+     [`trackB2-speed-pareto-20261217.txt`](../bench/qwen4-speed/raw/trackB2-speed-pareto-20261217.txt)).
+   - Although DDR4 decode speedup scaled strongly (`+17.0%` at `k = 6`, `+27.6%` at `k = 5`), Qwen4's tightly
+     balanced 256-expert router degraded sharply even when dropping a single expert (`k = 7`: `PPL 1.043×`,
+     `Mean KLD 0.132`; `k = 6`: `PPL 1.112×`, `KLD 0.271`; `k = 5`: `PPL 1.234×`, `KLD 0.468`), and at matched
+     `mean_k ≈ 6.0`, **Static `k = 6` beat Dynamic `top_p = 0.80` on both speed (`34.10` vs `33.04 tok/s`) and
+     KL (`0.271` vs `0.290`)**. Not viable without routing-aware fine-tuning.
 
 4. **Static per-expert frequency pinning (`1.625 MiB`/expert) instead of whole layers or LRU caches:**
    - Moving one whole layer (`NCMOE 40 → 39`) costs `416 MiB` of VRAM for 256 experts, most of which rarely
@@ -795,24 +800,22 @@ layer-first prefill, **C6** `ngram-mod` + MTP):
      patch to place selected expert slices on `CUDA0`.
 
 5. **Turing SM75 precision cleanups and true intra-layer GPU/CPU overlap:**
-   - **Convert the 24 `BF16` weights (`67.50 MiB`: `blk.1.ple_key` 32 MiB, `ple_value` 8 MiB, `11 ×
-     indexer.{q,k}_proj` 27.5 MiB) to `F16` or `Q8_0`:** Verified directly in `ggml/src/ggml-cuda/ggml-cuda.cu`
-     (lines 2148–2155): when `!fast_bf16_hardware_available(cc)` (true on Turing SM75, `cc = 750`),
-     `ggml_cuda_mul_mat_cublas` explicitly demotes `BF16` weights to `GGML_TYPE_F32` (`cublasSgemm`) for any
-     batch `> 8` tokens, bypassing Turing's FP16 Tensor Cores during prefill (and running software BF16→F32
-     conversion inside `MMVF` during decode). Converting to `F16`/`Q8_0` unlocks native SM75 FP16 Tensor Cores
-     (validate via `bench/qwen4-speed/kl_check.sh`).
-   - **Convert the 40 `F32` MoE routers (`blk.0..39.ffn_gate_inp`, `80.0 MiB`) to `F16`:** Halves router
-     bandwidth on every decode token (`80 → 40 MiB/tok`, `~2%` of total GPU trunk reads; verify routing
-     stability via `kl_check.sh`).
+   - **Convert the 24 `BF16` weights (`67.50 MiB`) and 41 `F32` MoE routers (`82.0 MiB`) to `F16` (+ merge
+     `attn_qkv`) — empirically verified WIN (2026-12-17, [qwen4-laptop-speed.md](qwen4-laptop-speed.md#track-a-gguf-sweep)):**
+     Verified directly in `ggml/src/ggml-cuda/ggml-cuda.cu` (lines 2148–2155): when
+     `!fast_bf16_hardware_available(cc)` (true on Turing SM75, `cc = 750`), `ggml_cuda_mul_mat_cublas`
+     demotes `BF16` weights to `GGML_TYPE_F32` (`cublasSgemm`) for any batch `> 8`. Offline conversion via
+     [`repack_qwen4_gguf.py`](../bench/qwen4-speed/repack_qwen4_gguf.py) (`max RMS error 5.5e-10`) passed
+     `kl_check.sh` on the FP noise floor (`Mean KLD 0.0442`, `PPL 1.0020×`, `Same top p 94.31%`) and delivered
+     **`−94 MiB` VRAM**, **`+2.9–3.1%` prefill (`pp512`/`pp2048`)**, and **`+3.6%` `tg256`** in ABBA testing.
    - **Intra-layer GPU/CPU overlap (`ffn_shexp` ∥ `build_moe_ffn`):** In `qwen4exp.cpp` (lines 1359–1395), the
      GPU shared expert (`127.8 MiB`) and its sigmoid gate read only `cur` — completely independent of CPU
      `moe_out`. Running them concurrently hides GPU work and reduces the GPU idle gaps between splits (track
      C3 in [qwen4-laptop-speed.md](qwen4-laptop-speed.md)).
-   - **Narrow `indexer.top_k` on short/medium sessions (`--override-kv qwen4exp.attention.indexer.top_k=int:1024`):**
-     The speed counterpart to [§6.2 #1](#1-zero-training-runtime-surgery--widen-qwen4s-sparse-attention-funnel---override-kv):
-     halves QSA Flash Attention KV reads (`21.25 → 10.63 MiB/tok`) and shrinks compute-buffer VRAM on 8K–32K
-     coding sessions (benchmark with `kl_check.sh` and `pibench`).
+   - **Narrow `indexer.top_k` on short/medium sessions (`--override-kv qwen4exp.attention.indexer.top_k=int:1024`) —
+     measured (2026-12-17):** Gave **`+5.6%–7.2%` long prefill** (`16K 544.4 → 575.2`, `32K 545.9 → 576.3`,
+     `3.6K tool 477.4 → 511.8 tok/s`), `32K` decode `28.08 → 28.49 tok/s`, flat VRAM (`5,275` vs `5,270 MiB`),
+     and 4K-context `Mean KLD = 0.0451` / `PPL 1.0096×` ([§6.2 #1](#1-zero-training-runtime-surgery--widen-qwen4s-sparse-attention-funnel---override-kv)).
    - **Cautious probe — DeltaNet `S` state `FP32 → FP16`:** Reading and writing `60.0 MiB` of FP32 `S` every
      token is `120.0 MiB/tok` of VRAM traffic. Halving it to FP16 saves `60 MiB/tok`, but recurrent delta-rule
      accumulation can be sensitive to reduced precision over long contexts — treat strictly as a needle + KL

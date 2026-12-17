@@ -1,0 +1,78 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 9.19,
+    "prompt_n": 42,
+    "prompt_ms": 996.414,
+    "prefill_tps": 42.151154038381634,
+    "gen_n": 256,
+    "decode_tps": 31.142474500419752,
+    "draft_n": 148,
+    "draft_accepted": 106,
+    "text": "# How Bicycle Gears & The Derailleur Work \ud83d\udeb2\n\n## The Basic Problem\n\nWhen you're pedaling, your legs can only push so fast or so hard. On a steep hill, your legs might spin super fast but with barely any force on the pedals \u2014 you're \"spinning out.\" On flat ground, the opposite happens. Gears exist to match your leg power to the situation so you're always pedaling efficiently.\n\n---\n\n## The Two Key Parts\n\n### 1. The Cassette (Back)\nThis is the cluster of sprockets (toothed gears) attached to your rear wheel. On a modern bike, it might have 10, 11, or even 12 sprockets of different sizes \u2014 ranging from small (like 11 teeth) to huge (like 50 teeth).\n\n- **Small sprocket** = harder to turn, but the wheel spins many times per pedal rotation \u2192 good for speed on flat ground or downhill.\n- **Large sprocket** = easier to turn, but the wheel spins fewer times per pedal rotation \u2192 good for grinding up a steep hill.\n\n### 2. The Chainrings (Front)\nSome bikes also have"
+   },
+   {
+    "wall_s": 10.0,
+    "prompt_n": 43,
+    "prompt_ms": 499.831,
+    "prefill_tps": 86.02907782830597,
+    "gen_n": 256,
+    "decode_tps": 26.934558845198218,
+    "draft_n": 157,
+    "draft_accepted": 97,
+    "text": "# The Glass Epistle\n\nThe bottle came in on a Tuesday, though he would not have known it was Tuesday except that the logbook said so. Every day ran into the next like water running into water. He'd been on the island eleven months, or maybe three years, and the distinction had stopped mattering somewhere around the middle of the second winter when the sea froze hard enough to walk to the mainland and he chose not to.\n\nThe lighthouse stood on a basalt shelf that the charts called Cormorant Rock and the fishermen called the Tooth. It was forty-two feet of whitewashed granite with a Fresnel lens at its crown, and it belonged to no one and everyone, assigned to him by a maritime authority he had never met, in a ceremony conducted entirely by mail. He arrived with two trunks, a cast-iron stove, and a box of matches. He had not planned to stay.\n\nOn this particular day\u2014the one the logbook called Tuesday, the twelfth of March, wind from the northwest at fourteen knots\u2014he was doing what he did most days: walking the perimeter, checking the fog signal housing, looking at the sea with the particular attention of a man who has nothing else to look at.\n\nThe bottle lay"
+   },
+   {
+    "wall_s": 8.28,
+    "prompt_n": 38,
+    "prompt_ms": 463.41,
+    "prefill_tps": 82.00082000820008,
+    "gen_n": 256,
+    "decode_tps": 32.746545207376165,
+    "draft_n": 145,
+    "draft_accepted": 109,
+    "text": "# The Water Cycle: Step by Step\n\n## 1. Evaporation\n\nHeat from the sun transforms liquid water from oceans, lakes, and rivers into water vapor that rises into the atmosphere. Plants also release vapor through transpiration.\n\n**Tropical rainforest (Amazon):** Dense vegetation and high temperatures drive intense evaporation \u2014 roughly 2.6 billion tonnes of water vapor enter the atmosphere daily from the Amazon alone, much of it through transpiration from the canopy.\n\n**Desert (Sahara):** Despite minimal surface water, the scorching ground heats any moisture present, and sparse vegetation still transpires. Evaporation rates are among the highest on Earth, though the vapor supply is limited.\n\n**Temperate (Pacific Northwest):** Evaporation from the ocean and forest canopy is moderate, sustained by consistent moisture from frequent rainfall.\n\n## 2. Condensation\n\nAs water vapor rises and cools, it condenses around microscopic particles (dust, salt) to form cloud droplets.\n\n**Tropical:** Rising hot air creates towering cumulonimbus clouds within hours \u2014 the Amazon's moisture often forms clouds so thick it's visible from space as a \"flying river.\"\n\n**Desert:** Over the Sahara, condensation is sporadic"
+   }
+  ]
+ ],
+ "ctx16k": [
+  {
+   "wall_s": 31.21,
+   "prompt_n": 15974,
+   "prompt_ms": 23224.012,
+   "prefill_tps": 687.8225863817157,
+   "gen_n": 256,
+   "decode_tps": 32.10093844261101,
+   "draft_n": 137,
+   "draft_accepted": 118,
+   "text": "# Summary of `llama-sampler.cpp`\n\nThis file implements a **modular, chainable sampling system** for LLM token generation. Each sampler is a composable unit that filters or transforms the probability distribution over vocabulary tokens.\n\n---\n\n## Ring Buffer (`ring_buffer<T>`)\n\nA fixed-capacity circular buffer used internally by samplers.\n\n| Method | Purpose |\n|---|---|\n| `front()` / `back()` | Access first/last element |\n| `push_back(value)` | Append; overwrites oldest if full |\n| `pop_front()` | Remove and return oldest element |\n| `rat(i)` | Access element at reverse index `i` (0 = most recent) |\n| `to_vector()` | Copy contents to a `std::vector` |\n| `clear()` | Reset buffer state |\n| `empty()` / `size()` / `capacity()` | Query state |\n\n---\n\n## Sorting Helpers\n\n### `llama_token_data_array_partial_sort`\nPerforms a **bucket-based partial sort** to extract the top `npartial` elements from a token data array. Uses 128 histogram buckets spanning logits from -10 to +10 to"
+  }
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 62.07,
+   "prompt_n": 31992,
+   "prompt_ms": 47144.704,
+   "prefill_tps": 678.5915974782661,
+   "gen_n": 512,
+   "decode_tps": 34.88056750342031,
+   "draft_n": 264,
+   "draft_accepted": 247,
+   "text": "Here is the implementation based on the structures and patterns observed in `llama-batch.cpp` and `llama-kv-cache.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include <map>\n#include <limits>\n#include <algorithm>\n\nstruct llama_batch_stats {\n    std::map<llama_seq_id, int32_t> n_tokens_per_seq;\n    int32_t n_logits;\n    std::map<llama_seq_id, std::pair<llama_pos, llama_pos>> pos_range_per_seq;\n};\n\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch) {\n    llama_batch_stats stats;\n    stats.n_logits = 0;\n\n    if (batch.n_tokens <= 0) {\n        return stats;\n    }\n\n    // Initialize min/max trackers\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        if (batch.n_seq_id && batch.seq_id && batch.n_seq_id[i] > 0) {\n            for (int32_t s = 0; s < batch.n_seq_id[i]; ++s) {\n                llama_seq_id sid = batch.seq_id[i][s];\n                llama_pos p = batch.pos[i];\n                \n                auto & range = stats.pos_range_per_seq[sid];\n                if (range.first == 0 && range.second == 0) {\n                    range.first = p;\n                    range.second = p;\n                } else {\n                    range.first = std::min(range.first, p);\n                    range.second = std::max(range.second, p);\n                }\n                \n                stats.n_tokens_per_seq[sid] = 0; // ensure key exists\n            }\n        }\n    }\n\n    // Count tokens and logits\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        if (batch.logits && batch.logits[i]) {\n            stats.n_logits++;\n        }\n\n        if (batch.n_seq_id && batch.seq_id) {\n            for (int32_t s = 0; s < batch.n_seq_id[i]; ++s) {\n                stats.n_tokens_per_seq[batch.seq_id[i][s]]++;\n            }\n        }\n    }\n\n    return stats;\n}\n```\n\n### Unit Test\n\n```cpp\n#include <"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 21.1,
+   "prompt_n": 3497,
+   "prompt_ms": 5984.304,
+   "prefill_tps": 584.3620243891353,
+   "gen_n": 512,
+   "decode_tps": 33.83257905220446,
+   "draft_n": 275,
+   "draft_accepted": 235,
+   "text": "Here is the implementation based on the `llama_memory_recurrent` structure and the `clear` logic observed in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify and free any sequences that were never used.\n * \n * A sequence is considered \"never used\" if its cell position is -1 (empty) but it has been\n * allocated or tracked in the memory's sequence management (e.g., in rs_idx).\n * This function ensures that the memory state remains clean by resetting these unused entries.\n * \n * @param mem Pointer to the llama_memory_recurrent instance.\n */\nvoid llama_memory_recurrent_clean_unused(llama_memory_recurrent * mem) {\n    if (!mem) {\n        return;\n    }\n\n    // Iterate through all cells in the recurrent memory\n    for (size_t i = 0; i < mem->size; ++i) {\n        auto & cell = mem->cells[i];\n\n        // Check if the cell is effectively empty (never used)\n        // In llama_memory_recurrent, pos == -1 indicates an empty cell.\n        if (cell.pos == -1) {\n            // If the cell has any sequence IDs or source tracking, clear them.\n            // This handles cases where a sequence was initialized but never processed tokens.\n            if (!cell.seq_id.empty() || cell.src != -1 || cell.tail != -1) {\n                LLAMA_LOG_DEBUG(\"%s: cleaning unused cell %zu\\n\", __func__, i);\n                \n                // Reset the cell to its initial state, matching the clear() logic\n                cell.seq_id.clear();\n                cell.src = -1;\n                cell.tail = -1;\n                cell.rs_max = 0;\n                cell.rs_pend = 0;\n                cell.rs_rep = 0;\n                \n                // Note: we do not decrement 'used' here because 'used' only counts cells with pos >= 0\n            }\n        }\n    }\n\n    // Additionally, ensure rs_idx (rollback snapshots) are consistent with used cells.\n    // If a sequence ID in rs_idx points to an empty cell, reset it.\n    for (size_t s"
+  }
+ ]
+}

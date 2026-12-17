@@ -61,6 +61,7 @@ container with no network at all. The nuts and bolts (and how to run it yourself
 | 🥇 [**Gemma 4 26B-A4B**](models/gemma4-26b-a4b.md) | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4.8 min | 0 |
 | 🥇 [**Groot-19B-A3B**](models/groot-19b-a3b.md) ² | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3.1 min | 0 |
 | [ThinkingCap Gemma 4 26B](models/thinkingcap-gemma4-26b-a4b.md) ² | 17/18 | 98% | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 5.5 min | 0 |
+| [Qwen4-35B-A3B-OBLITERATED](models/qwen4-35b-a3b-obliterated.md) (`UD-IQ4_XS-fast`) ¹¹ | **17/18** | 99% | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | **1.1 min** | 0 |
 | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) (`high`) ¹⁰ | 17/18 | 99% | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 1.2 min | 0 |
 | [Qwen3.8 distill](models/qwen3.8-35b-a3b-distill.md) | 16/18 | 98% | 3/3 | 3/3 | 3/3 | 2/3 | 2/3 | 3/3 | 2.5 min | 0 |
 | [Qwen3.6-35B-A3B](models/qwen3.6-35b-a3b.md) | 16/18 | 96% | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3.4 min | 0 |
@@ -90,7 +91,7 @@ harness, 90 more attempts. VibeThinker went through its [tool-call proxy](models
 same fork: Bonsai with the q8_0 KV cache that lets it [fit 32K](../bench/bonsai-ctx/README.md); the 16K row ran on
 PrismML's own build. ⁷ Both had already passed every test. ⁸ 2026-11-07, our fork's `moe-cache-max-batch` build (functionally `69ca796`), same harness, 18 more
 attempts, at its launcher's 24K with a q4_0 KV cache; one repeat at 32K solved 3/6, twice as slow
-([its page](models/twil-8b.md#our-numbers)). ⁹ Six of them had already passed every test. ¹⁰ Initial `high` batch ran 2026-12-04 (17/18, 1.6 min median, `adventures-sync-2026-12-04`). Re-verified 2026-12-13 on Stage 2.5 defaults (`b344b48b1`, 64K, `-ub 4096`, GPU MTP1): `high` held 17/18 (161/162) at **1.2 min** median ([`pibench-stage2p5-high.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-high.txt)); `low` (now pi's default) solved **18/18** (162/162) in **1.1 min** median, 32% faster total batch ([`pibench-stage2p5-low.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-low.txt)).
+([its page](models/twil-8b.md#our-numbers)). ⁹ Six of them had already passed every test. ¹⁰ Initial `high` batch ran 2026-12-04 (17/18, 1.6 min median, `adventures-sync-2026-12-04`). Re-verified 2026-12-13 on Stage 2.5 defaults (`b344b48b1`, 64K, `-ub 4096`, GPU MTP1): `high` held 17/18 (161/162) at **1.2 min** median ([`pibench-stage2p5-high.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-high.txt)); `low` (now pi's default) solved **18/18** (162/162) in **1.1 min** median, 32% faster total batch ([`pibench-stage2p5-low.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-low.txt)). ¹¹ Measured 2026-12-17 on `qwen4-c2-avx2` (`f754e88ba`) with the lossless zero-C++ Track A repack (`UD-IQ4_XS-fast`, `64K`, `-ub 4096`, GPU MTP1): **17/18** (`160/162 = 99%` hidden tests) in **1.1 min** median (`1,621` median output tokens, `0` timeouts / `0` context overflows; `bench/results/results.csv`).
 
 "Hidden tests passed" has a floor: the untouched starter files already pass 12 of the bug fix's 27 tests and 3 of
 the feature's 8. The Gemma 12B coder never changed a file, so its 28% is that floor.
@@ -104,6 +105,9 @@ on small, self-contained jobs. It doesn't tell you who will refactor your monore
 - **Qwen4-35B-A3B** — the sprinter that checks its work. Half the output tokens of Qwen3.6 and the shortest median time
   of any model here: **1.1 min** per task with **18/18** solved at `reasoning_effort=low` (now pi's default) and **1.2 min**
   (17/18) at `high`, with zero timeouts and zero API errors ([optimization report](qwen4-laptop-speed.md)).
+- **Qwen4-35B-A3B-OBLITERATED** — matches stock Qwen4's speed and coding discipline: **17/18** (`160/162` hidden tests,
+  same single `login-goodreads` miss) in **1.1 min** median (`1,621` median output tokens) on the lossless `UD-IQ4_XS-fast`
+  repack with `0` timeouts and `0` context overflows ([model page](models/qwen4-35b-a3b-obliterated.md)).
 - **Flint** — the careful one. Probes, tests, audits beyond the bug report, cleans up its scratch
   files. Its one vice is wandering: the same scraping chore took 6 minutes once and 13 the next.
 - **Gemma 4 26B** — the surprise. Weak published agentic scores, perfect here. Thinks long, acts

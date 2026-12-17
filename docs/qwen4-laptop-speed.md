@@ -758,7 +758,37 @@ Tested all four zero-C++ architectural levers identified in [`prompt-imprinting-
 | Server peak VRAM (above `387 MiB` desktop) | 5,265 MiB | 5,375 MiB (+110) | **5,177 MiB** | **−88 MiB (−198 vs A-all)** |
 | KL vs `base.kld` (16,384 tok) | reference | `Mean KLD 0.0442`, `PPL 1.0020×` | **Bit-exact greedy** to `trackA-all` | **Lossless** |
 
-- **Takeaway:** All four transforms are verified safe and reproducible on any user's local copy via [`repack_qwen4_gguf.py`](../bench/qwen4-speed/repack_qwen4_gguf.py) without touching upstream `llama.cpp` or breaking stock `qwen4` / `qwen4oblit`.
+- **Takeaway:** All four transforms are verified safe and reproducible on any user's local copy via [`repack_qwen4_gguf.py`](../bench/qwen4-speed/repack_qwen4_gguf.py) without touching upstream `llama.cpp` or breaking stock `qwen4` / `qwen4oblit`. Deployed as `UD-IQ4_XS-fast` for `qwen4oblit` (auto-selected in [`scripts/run-qwen.sh`](../scripts/run-qwen.sh), with automatic fallback to `UD-IQ4_XS`; see [qwen4-35b-a3b-obliterated.md](models/qwen4-35b-a3b-obliterated.md)): same-session full-boost `harness.py` (`20261217-171013-qwen4oblit-orig-ctrl` → `20261217-171347-qwen4oblit-fast`) measured **`−88 MiB` peak VRAM** (`5,746 → 5,658 MiB` total), **`+18.7%` short prefill** (`42.2 → 50.1 tok/s`), **`+1.9–2.9%` long prefill** (`ctx16k 700.7`, `agentic32k 691.8`, `3.5K tool 601.4 tok/s`), **`+8.2%` `ctx16k` decode** (`32.10 → 34.74 tok/s`), and **`+2.1%` `agentic32k_t1` decode** (`34.88 → 35.60 tok/s`), with direct KL vs. `qwen4oblit-orig` on the FP noise floor (`Mean KLD 0.0485`, `Mean Δp = -0.026%`, `PPL 1.0084×`; [`kl-fast-vs-orig.txt`](../bench/qwen4-oblit/raw/kl-fast-vs-orig.txt)).
+
+<a id="track-b-cpp-sweep"></a>
+
+#### Track B — C++ routing & MTP draft-head sweep (2026-12-17, isolated worktree)
+
+Tested three C++ ideas from [prompt-imprinting-vs-caching.md §7.2](prompt-imprinting-vs-caching.md#72-unexplored-qwen4-specific-speed-levers) in a temporary worktree on top of `f754e88ba` (research diff archived at [`trackB-exp-f754e88ba.patch`](../bench/qwen4-speed/raw/trackB-exp-f754e88ba.patch); **none shipped** to `../llama.cpp-qwen4-laptop`, keeping the production build cleanly pinned at `f754e88ba`):
+
+- **B2 — Training-free Dynamic Top-P vs. Static Top-K MoE routing (REJECTED on quality):**
+  - Because CPU (`ggml-cpu.c`, `repack.cpp`) and CUDA (`mmvq.cu`, `mmid.cu`, `ggml-cuda.cu`) `MUL_MAT_ID` already skip `id == -1`, Dynamic Top-P (`k ∈ [3, 8]`, renormalized weights) required only a tiny `ggml_map_custom2` filter in `build_moe_ffn` plus an `id < 0` skip in `sched_copy_experts`.
+  - Full 8-point KL sweep against `/tmp/qwen4-kl/base.kld` ([`trackB2-kl-pareto-20261217.txt`](../bench/qwen4-speed/raw/trackB2-kl-pareto-20261217.txt)) + bracketed `llama-bench` speed sweep ([`trackB2-speed-pareto-20261217.txt`](../bench/qwen4-speed/raw/trackB2-speed-pareto-20261217.txt), baseline `tg256 = 29.14 tok/s`, no MTP):
+
+| Config | Real-text `mean_k` | `tg256` (tok/s) | Speedup | `PPL` ratio | `Mean KLD` | `Same top p` |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline (`k = 8`) | `8.00` | `29.14` | `—` | `1.000` | `0.000` | `100.0%` |
+| Dynamic `top_p=0.90` (`min_k=3`) | `7.11` | `30.10` | `+3.3%` | `1.048` | `0.129` | `90.2%` |
+| Static `k = 7` | `7.00` | `30.44` | `+4.5%` | `1.043` | `0.132` | `89.8%` |
+| Dynamic `top_p=0.85` (`min_k=3`) | `6.72` | `32.61` | `+11.9%` | `1.094` | `0.182` | `88.2%` |
+| Dynamic `top_p=0.80` (`min_k=3`) | `6.06` | `33.04` | `+13.4%` | `1.142` | `0.290` | `85.2%` |
+| Static `k = 6` | `6.00` | `34.10` | `+17.0%` | `1.112` | `0.271` | `85.7%` |
+| Static `k = 5` | `5.00` | `37.18` | `+27.6%` | `1.234` | `0.468` | `81.0%` |
+
+  - **Verdict:** DDR4 speed scaling is steep (`+17.0%` at `k=6`, `+27.6%` at `k=5`), but Qwen4's tightly balanced 256-expert router suffers a steep quality cliff even when dropping a single expert (`+4.3%` PPL / `0.132` KLD at `k=7`, `+11.2%` at `k=6`). Worse, at matched `mean_k ≈ 6.0`, **Static `k=6` beats Dynamic `top_p=0.80` on both speed and KL**. Do not ship training-free trunk expert pruning on Qwen4.
+
+- **B1a — `blk.40` MTP `k = 4` only (`QWEN4_MTP_TOP_K=4`, lossless but negligible on GPU):**
+  - 100% bit-exact greedy parity and identical MTP acceptance (`94.6%` code, `70.5%` prose), but since `blk.40` already lives in GPU VRAM (`16.5 → 8.25 MiB`), measured decode gain was only **`+0.9%`** (`30.49 → 30.79` / `27.26 → 27.49 tok/s`). Not worth maintaining a fork patch (would only matter if `blk.40` were forced onto CPU).
+
+- **B1b — Zero-copy BPE-prefix `blk.40` vocab trim (`QWEN4_MTP_VOCAB_TRIM=96000`, NOT shipped):**
+  - Profiling Qwen4's `248,320`-token vocabulary revealed a hard layout cliff at token **`~95,744`**: `[0..95,744)` is `95.8%–97.1%` ASCII/English+code, `[95,744..147,456)` is `0.0%` ASCII pure CJK, and `[147,456..248,320)` holds multilingual + 276 special control tokens (`<|im_end|>`, `<tool_call>` at `248,058`, etc.).
+  - Slicing `model.output` via zero-copy GPU `ggml_view_2d` (`0..95,999`, `0` extra VRAM, cutting `244.1 MiB` / `61.3%` of `blk.40`'s `397.9 MiB` LM-head read) gave `+5.6%` on short prompts under an `885 MHz` GPU clamp (`30.66 → 32.37` code, `27.46 → 29.02` prose).
+  - **However**, full `harness.py` at normal **`1,500–1,620 MHz` boost** (`20261217-165955-trackB1-v96k` vs. same-clock control `20261217-170258-trackB1-ctrl-base`, which passed `6/6` `greedy_check.py`) showed only `+0.7%–2.4%` prose (`33.68 → 34.40`), no net `ctx16k` gain (`31.92` vs `33.81 tok/s` at identical `113/141` acceptance — saving `< 1 ms` out of `~52 ms` per 2-token cycle at full GDDR6 bandwidth), while masking out trailing special tokens (`<tool_call>` at `248,058`) missed tool-call drafts and flipped greedy parity on `agentic32k`. **Verdict:** not worth the C++ divergence or multilingual/special-token caveat; keep `../llama.cpp-qwen4-laptop` cleanly at `f754e88ba`.
 
 ### How long each item takes (estimate, 2026-12-13)
 

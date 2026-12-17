@@ -1,0 +1,296 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 4c6b478d2..d8184ef44 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -3265,7 +3265,10 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+         for (int64_t i1 = 0; i1 < ids->ne[1]; i1++) {
+             for (int64_t i0 = 0; i0 < ids->ne[0]; i0++) {
+                 const int32_t id = st.ids_data[i1*ids->nb[1]/sizeof(int32_t) + i0*ids->nb[0]/sizeof(int32_t)];
+-                GGML_ASSERT(id >= 0 && id < n_expert);
++                if (id < 0) {
++                    continue;
++                }
++                GGML_ASSERT(id < n_expert);
+                 st.used[id] = true;
+             }
+         }
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 1db3be83e..56b252916 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -21,13 +21,157 @@
+ #include <cmath>
+ #include <algorithm>
+ #include <array>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
++#include <mutex>
+ #include <numeric>
+ #include <random>
+ #include <sstream>
+ #include <string>
+ #include <unordered_set>
+ 
++// Track B2 experimental env-gated Dynamic Top-P / capped Top-K MoE routing.
++// Inactive unless QWEN4_MOE_TOP_P in (0, 1) or QWEN4_MOE_MAX_K in [1, k-1] is set.
++struct qwen4_moe_top_p_cfg {
++    float   top_p = 0.0f;
++    int32_t min_k = 3;
++    int32_t max_k = 0;
++    bool    stats = false;
++};
++
++static std::atomic<int64_t> g_qwen4_moe_kept{0};
++static std::atomic<int64_t> g_qwen4_moe_total{0};
++static std::once_flag       g_qwen4_moe_atexit_flag;
++
++static const qwen4_moe_top_p_cfg & qwen4_get_moe_top_p_cfg() {
++    static const qwen4_moe_top_p_cfg cfg = []() {
++        qwen4_moe_top_p_cfg c;
++        if (const char * e = std::getenv("QWEN4_MOE_TOP_P")) {
++            c.top_p = std::strtof(e, nullptr);
++        }
++        if (const char * e = std::getenv("QWEN4_MOE_MIN_K")) {
++            const int v = std::atoi(e);
++            if (v >= 1) c.min_k = v;
++        }
++        if (const char * e = std::getenv("QWEN4_MOE_MAX_K")) {
++            const int v = std::atoi(e);
++            if (v >= 1) c.max_k = v;
++        }
++        if (const char * e = std::getenv("QWEN4_MOE_TOP_P_STATS")) {
++            c.stats = std::atoi(e) != 0;
++        }
++        if (c.stats) {
++            std::call_once(g_qwen4_moe_atexit_flag, []() {
++                std::atexit([]() {
++                    const int64_t tot = g_qwen4_moe_total.load(std::memory_order_relaxed);
++                    const int64_t kpt = g_qwen4_moe_kept.load(std::memory_order_relaxed);
++                    if (tot > 0) {
++                        std::fprintf(stderr,
++                            "[QWEN4_MOE_TOP_P] stats: mean_k = %.4f (kept=%lld / token_layers=%lld)\n",
++                            (double) kpt / (double) tot, (long long) kpt, (long long) tot);
++                    }
++                });
++            });
++        }
++        return c;
++    }();
++    return cfg;
++}
++
++static void qwen4_moe_top_p_ids_cb(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a,
++        const struct ggml_tensor * b,
++        int ith, int nth, void * userdata) {
++    (void) nth;
++    if (ith != 0) {
++        return;
++    }
++    const auto * cfg = static_cast<const qwen4_moe_top_p_cfg *>(userdata);
++    const int64_t k     = a->ne[0]; // n_expert_used
++    const int64_t n_tok = a->ne[1]; // n_tokens
++    const int kk = (int) (k < 64 ? k : 64);
++    const int k_min = cfg->min_k < kk ? cfg->min_k : kk;
++    const int k_max = (cfg->max_k > 0 && cfg->max_k < kk) ? cfg->max_k : kk;
++    const bool use_top_p = (cfg->top_p > 0.0f && cfg->top_p < 1.0f);
++
++    int64_t kept_acc = 0;
++    for (int64_t t = 0; t < n_tok; ++t) {
++        const int32_t * ids_in  = (const int32_t *) ((const char *) a->data   + t * a->nb[1]);
++        int32_t       * ids_out = (int32_t *)       ((char *)       dst->data + t * dst->nb[1]);
++        float w[64];
++        int   ord[64];
++        for (int j = 0; j < kk; ++j) {
++            w[j]   = *(const float *) ((const char *) b->data + j * b->nb[1] + t * b->nb[2]);
++            ord[j] = j;
++        }
++        for (int i = 1; i < kk; ++i) {
++            const int   key = ord[i];
++            const float wk  = w[key];
++            int j = i - 1;
++            while (j >= 0 && w[ord[j]] < wk) {
++                ord[j + 1] = ord[j];
++                --j;
++            }
++            ord[j + 1] = key;
++        }
++        bool keep[64] = {};
++        float cum = 0.0f;
++        int kept = 0;
++        for (int r = 0; r < k_max; ++r) {
++            if (!use_top_p || r < k_min || cum < cfg->top_p) {
++                keep[ord[r]] = true;
++                cum += w[ord[r]];
++                ++kept;
++            } else {
++                break;
++            }
++        }
++        for (int j = 0; j < kk; ++j) {
++            ids_out[j] = keep[j] ? ids_in[j] : -1;
++        }
++        kept_acc += kept;
++    }
++    if (cfg->stats) {
++        g_qwen4_moe_kept.fetch_add(kept_acc, std::memory_order_relaxed);
++        g_qwen4_moe_total.fetch_add(n_tok, std::memory_order_relaxed);
++    }
++}
++
++static void qwen4_moe_top_p_weights_cb(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a,
++        const struct ggml_tensor * b,
++        int ith, int nth, void * userdata) {
++    (void) nth;
++    (void) userdata;
++    if (ith != 0) {
++        return;
++    }
++    const int64_t k     = a->ne[1];
++    const int64_t n_tok = a->ne[2];
++    for (int64_t t = 0; t < n_tok; ++t) {
++        const int32_t * ids_in = (const int32_t *) ((const char *) b->data + t * b->nb[1]);
++        float sum = 0.0f;
++        for (int64_t j = 0; j < k; ++j) {
++            if (ids_in[j] >= 0) {
++                sum += *(const float *) ((const char *) a->data + j * a->nb[1] + t * a->nb[2]);
++            }
++        }
++        const float inv = sum > 1e-12f ? (1.0f / sum) : 0.0f;
++        for (int64_t j = 0; j < k; ++j) {
++            float * out = (float *) ((char *) dst->data + j * dst->nb[1] + t * dst->nb[2]);
++            if (ids_in[j] >= 0) {
++                *out = (*(const float *) ((const char *) a->data + j * a->nb[1] + t * a->nb[2])) * inv;
++            } else {
++                *out = 0.0f;
++            }
++        }
++    }
++}
++
+ // dedup helpers
+ 
+ static ggml_tensor * build_attn_inp_kq_mask(
+@@ -2586,6 +2730,22 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     //call early so that topk-moe can be used
+     ggml_build_forward_expand(gf, weights);
+ 
++    // Track B2: optional env-gated Dynamic Top-P / capped Top-K routing on trunk MoE layers
++    {
++        const auto & top_p_cfg = qwen4_get_moe_top_p_cfg();
++        const bool active = ((top_p_cfg.top_p > 0.0f && top_p_cfg.top_p < 1.0f) ||
++                             (top_p_cfg.max_k > 0 && top_p_cfg.max_k < n_expert_used)) &&
++                            il >= 0 && il < (int) hparams.n_layer() &&
++                            n_expert_used > 1 && !weight_before_ffn &&
++                            moe_cache == nullptr && !cparams.moe_random_routing;
++        if (active) {
++            selected_experts = ggml_map_custom2(ctx0, selected_experts, weights,
++                    qwen4_moe_top_p_ids_cb, 1, (void *) &top_p_cfg);
++            weights          = ggml_map_custom2(ctx0, weights, selected_experts,
++                    qwen4_moe_top_p_weights_cb, 1, (void *) &top_p_cfg);
++        }
++    }
++
+     // benchmark only: the expert GEMMs use random ids, the router above is not changed
+     if (cparams.moe_random_routing && n_expert == hparams.n_expert && n_expert_used <= hparams.n_expert_used_max() && n_tokens <= ubatch.n_tokens) {
+         // fused top-k kernels write the router ids together with the weights, so keep the ids alive until here
+@@ -2811,7 +2971,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     // Use per-layer n_expert_used to bound the graph even during warmup (avoids
+     // the large-add-nodes issue for uniform arches; for Puzzle the per-layer
+     // value is correct). ref: https://github.com/ggml-org/llama.cpp/pull/14753
+-    const uint32_t n_expert_used_il = hparams.n_expert_used(il);
++    const uint32_t n_expert_used_il = std::min<uint32_t>(hparams.n_expert_used(il), (uint32_t) n_expert_used);
+     for (uint32_t i = 0; i < n_expert_used_il; ++i) {
+         cur_experts[i] = ggml_view_2d(ctx0, experts, n_embd, n_tokens, experts->nb[2], i*experts->nb[1]);
+ 
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 16f334f91..4c37f27af 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <algorithm>
+ #include <cinttypes>
++#include <cstdlib>
+ #include <cstring>
+ 
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+@@ -586,7 +587,23 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    cur = build_lora_mm(model.output, cur);
++    static const int64_t mtp_vocab_trim = []() {
++        const char * e = std::getenv("QWEN4_MTP_VOCAB_TRIM");
++        return (e && e[0]) ? std::atoll(e) : 0;
++    }();
++    if (mtp_vocab_trim > 0 && mtp_vocab_trim < model.output->ne[1]) {
++        // Track B1b: zero-copy contiguous BPE-prefix slice of model.output (rows 0..mtp_vocab_trim-1)
++        // Cuts blk.40 LM-head read from 397.9 MiB -> (mtp_vocab_trim / 248320) * 397.9 MiB with 0 extra VRAM.
++        ggml_tensor * head_w = ggml_view_2d(ctx0, model.output,
++                model.output->ne[0], mtp_vocab_trim, model.output->nb[1], 0);
++        ggml_tensor * logits_trim = build_lora_mm(head_w, cur); // [mtp_vocab_trim, n_outputs]
++        ggml_tensor * pad = ggml_fill(ctx0,
++                ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, model.output->ne[1] - mtp_vocab_trim, logits_trim->ne[1]),
++                -INFINITY);
++        cur = ggml_concat(ctx0, logits_trim, pad, 0); // [n_vocab, n_outputs]
++    } else {
++        cur = build_lora_mm(model.output, cur);
++    }
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
+@@ -681,7 +698,23 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    cur = build_lora_mm(model.output, cur);
++    static const int64_t mtp_vocab_trim = []() {
++        const char * e = std::getenv("QWEN4_MTP_VOCAB_TRIM");
++        return (e && e[0]) ? std::atoll(e) : 0;
++    }();
++    if (mtp_vocab_trim > 0 && mtp_vocab_trim < model.output->ne[1]) {
++        // Track B1b: zero-copy contiguous BPE-prefix slice of model.output (rows 0..mtp_vocab_trim-1)
++        // Cuts blk.40 LM-head read from 397.9 MiB -> (mtp_vocab_trim / 248320) * 397.9 MiB with 0 extra VRAM.
++        ggml_tensor * head_w = ggml_view_2d(ctx0, model.output,
++                model.output->ne[0], mtp_vocab_trim, model.output->nb[1], 0);
++        ggml_tensor * logits_trim = build_lora_mm(head_w, cur); // [mtp_vocab_trim, n_outputs]
++        ggml_tensor * pad = ggml_fill(ctx0,
++                ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, model.output->ne[1] - mtp_vocab_trim, logits_trim->ne[1]),
++                -INFINITY);
++        cur = ggml_concat(ctx0, logits_trim, pad, 0); // [n_vocab, n_outputs]
++    } else {
++        cur = build_lora_mm(model.output, cur);
++    }
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
+@@ -1356,6 +1389,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
+         return cur;
+     }
+ 
++    static const int64_t mtp_top_k = []() {
++        const char * e = std::getenv("QWEN4_MTP_TOP_K");
++        return (e && e[0]) ? std::atoll(e) : 0;
++    }();
++    const int64_t k_used = (il >= (int) hparams.n_layer() && mtp_top_k > 0 && mtp_top_k < n_expert_used)
++        ? mtp_top_k
++        : n_expert_used;
++
+     ggml_tensor * moe_out =
+         build_moe_ffn(cur,
+             model.layers[il].ffn_gate_inp,
+@@ -1363,7 +1404,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
+             model.layers[il].ffn_gate_exps,
+             model.layers[il].ffn_down_exps,
+             nullptr,
+-            n_expert, n_expert_used,
++            n_expert, k_used,
+             LLM_FFN_SILU, true,
+             hparams.expert_weights_scale,
+             LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX, il,

@@ -364,13 +364,18 @@ case "$QMODEL" in
     _temp=1.0 ;;
   qwen4oblit)
     # OBLITERATUS Qwen4-35B-A3B-OBLITERATED (PersonneAdmin Unsloth-recipe UD-IQ4_XS + grafted stock MTP):
-    # 1:1 drop-in sibling of qwen4 (same 911 shard-1 tensor layout, bit-identical hard-linked shard-2 n-gram
+    # 1:1 drop-in sibling of qwen4 (same 911->848 shard-1 tensor layout, bit-identical hard-linked shard-2 n-gram
     # table, untouched vision tower reusing models/qwen4-35b-a3b/mmproj-F16.gguf, and same qwen4-c2-avx2 build).
+    # Automatically prefers the zero-C++ lossless repacked UD-IQ4_XS-fast/ shard (bench/qwen4-speed/repack_qwen4_gguf.py:
+    # merged gate_up + qkv, BF16/router->F16, blk.40 Q3_K: -88 MiB VRAM, +2-8% decode, +1.9-18.7% prefill, KL 0.048)
+    # when present, falling back to the downloaded UD-IQ4_XS/ shard if not repacked yet.
     # Sampling follows the OBLITERATUS model card's thinking-mode recommendation (temp 0.7, top-p 0.95,
     # min-p 0.08, top-k off). See docs/models/qwen4-35b-a3b-obliterated.md.
     KIND=moe
     _dir="$REPO_ROOT/models/qwen4-35b-a3b-obliterated"
-    _model="$_dir/UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf"
+    _fast="$_dir/UD-IQ4_XS-fast/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf"
+    _orig="$_dir/UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf"
+    _model=$([ -f "$_fast" ] && echo "$_fast" || echo "$_orig")
     _mmproj="$REPO_ROOT/models/qwen4-35b-a3b/mmproj-F16.gguf"
     ALIAS=qwen4-35b-a3b-obliterated
     _ngl=99; _ctx=65536; _minp=0.08
