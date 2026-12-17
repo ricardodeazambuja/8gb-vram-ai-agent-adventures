@@ -1,0 +1,41 @@
+{
+ "ctx16k": [
+  {
+   "wall_s": 38.99,
+   "prompt_n": 15974,
+   "prompt_ms": 29246.125,
+   "prefill_tps": 546.1920168911265,
+   "gen_n": 256,
+   "decode_tps": 26.18488396964484,
+   "draft_n": 135,
+   "draft_accepted": 120,
+   "text": "# Summary of `llama-sampler.cpp`\n\nThis file implements the **token sampling pipeline** for llama.cpp \u2014 the system that decides which token to output after the model produces logits. It uses a **chain-of-responsibility** pattern where samplers are composed into a pipeline.\n\n---\n\n## 1. `ring_buffer<T>` \u2014 Generic Data Structure\n\nA fixed-capacity circular buffer, similar to `std::deque`.\n\n| Method | Purpose |\n|---|---|\n| `front()` / `back()` | Access first/last element (throws if empty) |\n| `push_back(value)` | Append element; overwrites oldest if full |\n| `pop_front()` | Remove and return the oldest element |\n| `rat(i)` | Access element at index `i` from the **end** (reverse-indexed) |\n| `to_vector()` | Copy contents into a `std::vector` in insertion order |\n| `clear()` | Reset all indices and size to zero |\n| `empty()` / `size()` / `capacity()` | Query state |\n\n---\n\n## 2. Sorting Utilities\n\n### `llama_token_data_array_partial_sort(cur, npartial, res)`\n"
+  }
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 79.04,
+   "prompt_n": 31992,
+   "prompt_ms": 59901.94,
+   "prefill_tps": 534.0728530661945,
+   "gen_n": 512,
+   "decode_tps": 26.905130718919835,
+   "draft_n": 260,
+   "draft_accepted": 251,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-batch.cpp` and `src/llama-kv-cache.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-batch.h\"\n#include <vector>\n#include <unordered_map>\n#include <algorithm>\n#include <limits>\n\nstruct llama_batch_stats {\n    std::unordered_map<llama_seq_id, int32_t> n_tokens_per_seq;\n    int32_t n_logits;\n    std::unordered_map<llama_seq_id, llama_pos> min_pos_per_seq;\n    std::unordered_map<llama_seq_id, llama_pos> max_pos_per_seq;\n};\n\nllama_batch_stats llama_batch_stats_compute(const llama_batch & batch) {\n    llama_batch_stats stats;\n    stats.n_logits = 0;\n\n    if (batch.n_tokens <= 0) {\n        return stats;\n    }\n\n    // Initialize min/max positions to extreme values\n    // We use a helper lambda to ensure maps are populated on first encounter\n    auto update_pos = [&](llama_seq_id seq_id, llama_pos pos) {\n        auto it_min = stats.min_pos_per_seq.find(seq_id);\n        if (it_min == stats.min_pos_per_seq.end()) {\n            stats.min_pos_per_seq[seq_id] = pos;\n            stats.max_pos_per_seq[seq_id] = pos;\n        } else {\n            it_min->second = std::min(it_min->second, pos);\n            stats.max_pos_per_seq[seq_id] = std::max(stats.max_pos_per_seq[seq_id], pos);\n        }\n    };\n\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Count tokens requesting logits\n        if (batch.logits && batch.logits[i]) {\n            stats.n_logits++;\n        }\n\n        // 2. Process sequences and positions\n        const int32_t n_seq_id = batch.n_seq_id ? batch.n_seq_id[i] : 0;\n        for (int32_t s = 0; s < n_seq_id; ++s) {\n            const llama_seq_id seq_id = batch.seq_id[i][s];\n            \n            // Increment token count for this sequence\n            stats.n_tokens_per_seq[seq_id]++;\n\n            // Update"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 26.99,
+   "prompt_n": 3497,
+   "prompt_ms": 7610.255,
+   "prefill_tps": 459.5115406776777,
+   "gen_n": 512,
+   "decode_tps": 26.39042689588362,
+   "draft_n": 276,
+   "draft_accepted": 234,
+   "text": "Here is the implementation based on the `llama_memory_recurrent` structure found in `src/llama-memory-recurrent.cpp`.\n\n### C++ Implementation\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify and free sequences that were never used.\n *\n * In the context of llama_memory_recurrent, a sequence is considered \"never used\" if:\n * 1. It has a valid cell index (0 <= idx < size).\n * 2. The cell exists (pos != -1).\n * 3. The cell has not recorded any tokens (pos == 0, assuming 0-indexed positions).\n * 4. The cell is not currently serving as a tail for another sequence (to avoid breaking dependencies).\n *\n * This function effectively performs a cleanup of \"empty\" slots that might have been\n * allocated or initialized but never received actual data processing.\n *\n * @param mem Pointer to the llama_memory_recurrent instance.\n * @return The number of cells freed.\n */\nint llama_memory_recurrent_free_unused(llama_memory_recurrent * mem) {\n    if (!mem) {\n        return 0;\n    }\n\n    int n_freed = 0;\n    const uint32_t size = mem->size;\n\n    // We iterate through all cells.\n    // Note: In a real scenario, you might want to optimize this by maintaining a list of potentially empty cells\n    // rather than scanning the entire cache every time.\n    for (uint32_t i = 0; i < size; ++i) {\n        auto & cell = mem->cells[i];\n\n        // Check if the cell is effectively empty/unused.\n        // pos == 0 implies it was initialized but no tokens processed (assuming 0-based indexing).\n        // We also check that it's not currently referenced as a tail by another sequence.\n        bool is_candidate = (cell.pos == 0);\n\n        if (is_candidate) {\n            // Verify it's not a tail for any other sequence.\n            // In llama_memory_recurrent, 'tail' stores the index of the cell that holds the tail state for a sequence.\n            // If this cell 'i' is the tail for some sequence 's"
+  }
+ ]
+}

@@ -605,6 +605,12 @@ EXTRA_ARGS="--override-kv qwen4exp.attention.indexer.top_k=int:8192" scripts/llm
 
 - **What it helps:** Widens how many past tokens each of the 10 sparse-attention layers can pull in at once,
   directly reducing indexer misses when multiple passages compete for attention in a large pinned vault.
+- **Measured on this laptop ([qwen4-laptop-speed.md](qwen4-laptop-speed.md#track-a-gguf-sweep), 64K `-ub 4096` + MTP1):**
+  - `top_k = 4096` adds **only `+127 MiB` VRAM** (`5,270 → 5,397 MiB` server peak — fits comfortably on 8 GB!)
+    at `−2.2% to −4.2%` speed and `Mean KLD = 0.0406` (`+0.79%` PPL on standard 4K docs — confirming it is a
+    vault-recall tool, not a short-context quality boost).
+  - `top_k = 1024` boosts 16K–32K prefill **`+5.6%–7.2%`** (`+1.5%` decode, same VRAM) with `Mean KLD = 0.0451`
+    (`+0.96%` PPL on 4K docs).
 - **Limits:** Qwen4 was trained at `top_k = 2048`, so pushing too high (e.g., `32768+`) can flatten softmax
   attention sharpness and grow compute-buffer VRAM — always benchmark `4096` / `8192` on held-out QA/needle
   probes rather than assuming bigger is monotonically better. It also leaves the 30 DeltaNet layers' fixed

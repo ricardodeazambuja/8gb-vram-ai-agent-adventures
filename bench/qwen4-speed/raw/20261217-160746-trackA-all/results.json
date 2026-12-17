@@ -1,0 +1,78 @@
+{
+ "prose": [
+  [
+   {
+    "wall_s": 10.57,
+    "prompt_n": 42,
+    "prompt_ms": 1019.206,
+    "prefill_tps": 41.20854861529465,
+    "gen_n": 256,
+    "decode_tps": 26.71088173039586,
+    "draft_n": 150,
+    "draft_accepted": 104,
+    "text": "# How Bicycle Gears and Derailleurs Work \ud83d\udeb2\u2699\ufe0f\n\n## The Big Idea First\n\nThink of it like this: your legs are the engine, the pedals turn the chain, and the chain turns the wheel. But your legs have an ideal \"sweet spot\" of speed and resistance \u2014 too easy and you spin your wheels doing nothing, too hard and your legs can't keep turning. Gears exist to match the resistance on the pedals to what your legs are doing at any moment.\n\n---\n\n## The Two Halves of the System\n\nA bike's gearing has **two zones**:\n\n### 1. The Chainrings (front)\nThese are the toothed discs attached to the pedals. Most modern bikes have 2\u20133 chainrings of different sizes. A big ring (say 42 teeth) means each pedal stroke pulls a lot of chain \u2014 great for speed on flat ground, brutal on hills. A small ring (say 28 teeth) gives you easier spinning power for climbing.\n\n### 2. The Cassette (rear)\nThis is the stack of sprockets on the rear wheel hub \u2014 typically 7 to 12 sprockets ranging from big (like 34"
+   },
+   {
+    "wall_s": 10.84,
+    "prompt_n": 43,
+    "prompt_ms": 506.0,
+    "prefill_tps": 84.98023715415019,
+    "gen_n": 256,
+    "decode_tps": 24.74566070283305,
+    "draft_n": 167,
+    "draft_accepted": 88,
+    "text": "# The Glass Epistle\n\nThe bottle came in on a Tuesday, though he wouldn't have known it was Tuesday if his wife were still alive. She would have known. She would have known because she kept a calendar on the kitchen wall where the kettle spouted its perpetual steam, and she marked the days with a red grease pencil, crossing them off one by one as though each was a small captivity to be survived. He had stopped marking them. The days arrived as they always did\u2014grey, salt-bitten, indistinguishable\u2014and he let them pass through him like weather through a screen door.\n\nMaren called him to the gallery rail. Not with words. She never used words anymore, not since the stroke took her speech and left her hands eloquent but mute. She pointed. He followed the direction of her finger\u2014long, bone-white, the index nail permanently cresced with engine grease from the generator\u2014and saw it.\n\nThe bottle was caught in the rocks below the eastern point, wedged between two basalt teeth where the tide spat it out on the ebb and the next tide hadn't yet returned to reclaim it. It was a wine bottle, the green glass gone milky with years of sun exposure, and it was stoppered with"
+   },
+   {
+    "wall_s": 9.19,
+    "prompt_n": 38,
+    "prompt_ms": 472.466,
+    "prefill_tps": 80.42906791176507,
+    "gen_n": 256,
+    "decode_tps": 29.363462318386983,
+    "draft_n": 139,
+    "draft_accepted": 115,
+    "text": "# The Water Cycle: Step by Step\n\n## The Core Steps\n\n**1. Evaporation**\nHeat from the sun transforms liquid water from oceans, lakes, and rivers into water vapor that rises into the atmosphere. Plants also contribute through **transpiration**, releasing vapor from their leaves.\n\n**2. Condensation**\nAs water vapor rises and cools in the atmosphere, it changes back into tiny liquid droplets, clustering around dust particles to form clouds.\n\n**3. Precipitation**\nWhen clouds become saturated, water falls back to Earth as rain, snow, sleet, or hail.\n\n**4. Collection/Runoff**\nWater flows across the land into rivers, lakes, and oceans, or soaks into the ground to become groundwater.\n\n---\n\n## Examples Across Three Climates\n\n### \ud83c\udf34 Tropical Climate (e.g., Amazon Rainforest)\n- **Evaporation** is intense \u2014 the equatorial sun drives massive amounts of moisture from both the river system and dense vegetation (the Amazon alone releases ~20 billion tonnes of vapor daily).\n- **Condensation** happens quickly in the hot, humid air, building towering cumulonimbus clouds by mid-morning.\n- **Precipitation** arrives as"
+   }
+  ]
+ ],
+ "ctx16k": [
+  {
+   "wall_s": 36.55,
+   "prompt_n": 15974,
+   "prompt_ms": 27534.31,
+   "prefill_tps": 580.1489123933013,
+   "gen_n": 256,
+   "decode_tps": 28.419365066805014,
+   "draft_n": 134,
+   "draft_accepted": 121,
+   "text": "# Summary of `llama-sampler.cpp`\n\nThis file implements the **sampling pipeline** for llama.cpp \u2014 the system that selects which token to output after the model produces logits. It uses a **chain-of-responsibility** pattern where samplers are composed into a pipeline.\n\n---\n\n## `ring_buffer<T>` (template struct)\n\nA fixed-capacity circular buffer, similar to `std::deque`.\n\n| Method | Purpose |\n|---|---|\n| `front()` / `back()` | Access first/last element (throws if empty) |\n| `push_back(value)` | Append element; overwrites oldest if full |\n| `pop_front()` | Remove and return the oldest element |\n| `rat(i)` | Access element by **reverse** index (0 = most recent) |\n| `to_vector()` | Copy contents into a `std::vector` in insertion order |\n| `clear()` | Reset all indices and size to zero |\n| `empty()` / `size()` / `capacity()` | Query state |\n\n---\n\n## Static Helper Functions\n\n### `llama_token_data_array_partial_sort`\nPerforms a **bucket-based partial sort** to extract the top `npartial"
+  }
+ ],
+ "agentic32k_t1": [
+  {
+   "wall_s": 74.47,
+   "prompt_n": 31992,
+   "prompt_ms": 55993.547,
+   "prefill_tps": 571.3515523494164,
+   "gen_n": 512,
+   "decode_tps": 27.888867828215268,
+   "draft_n": 274,
+   "draft_accepted": 237,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-batch.cpp` and `src/llama-kv-cache.cpp`.\n\n### 1. The C++ Function\n\nThis function iterates through the batch, using the `seq_id` and `n_seq_id` arrays to map tokens to sequences. It tracks the count, logits requests, and position bounds for each sequence.\n\n```cpp\n#include \"llama-batch.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n#include <limits>\n#include <map>\n\n// Structure to hold statistics for a single sequence\nstruct llama_seq_stats {\n    int32_t n_tokens = 0;\n    int32_t n_logits = 0;\n    llama_pos pos_min = std::numeric_limits<llama_pos>::max();\n    llama_pos pos_max = std::numeric_limits<llama_pos>::min();\n};\n\n// Structure to hold the overall batch statistics\nstruct llama_batch_stats_result {\n    // Map from sequence ID to its specific statistics\n    std::map<llama_seq_id, llama_seq_stats> seq_stats;\n    \n    // Total number of tokens in the batch requesting logits\n    int32_t total_logits_tokens = 0;\n};\n\n/**\n * Analyzes a llama_batch to compute per-sequence statistics.\n * \n * @param batch The batch to analyze.\n * @return llama_batch_stats_result containing per-sequence counts and global logits count.\n */\nllama_batch_stats_result llama_batch_stats(const llama_batch & batch) {\n    llama_batch_stats_result result;\n\n    // Iterate over every token in the batch\n    for (int32_t i = 0; i < batch.n_tokens; ++i) {\n        // 1. Count global logits requests\n        // The 'logits' array indicates if a token requires logits computation (output).\n        if (batch.logits && batch.logits[i]) {\n            result.total_logits_tokens++;\n        }\n\n        // 2. Process per-sequence statistics\n        // A token can belong to multiple sequences (n_seq_id > 1).\n        const int32_t n_seq_id = batch.n_seq_id[i];\n        const llama_seq_id * seq_ids = batch.seq_id[i];\n        const llama_pos pos = batch.pos[i];\n\n        for (int32_t s"
+  }
+ ],
+ "agentic32k_t2": [
+  {
+   "wall_s": 26.09,
+   "prompt_n": 3497,
+   "prompt_ms": 7008.196,
+   "prefill_tps": 498.9871858606694,
+   "gen_n": 512,
+   "decode_tps": 26.799602484800403,
+   "draft_n": 271,
+   "draft_accepted": 239,
+   "text": "Here is the implementation based on the structures and patterns observed in `src/llama-memory-recurrent.cpp`.\n\n### 1. The C++ Helper Function\n\nThis function iterates through the internal `cells` array of the recurrent memory. It identifies cells that are marked as used (have a valid position) but contain no sequence IDs. These are considered \"orphaned\" or \"never used\" in the context of sequence tracking, and the function resets them to free the slot.\n\n```cpp\n#include \"llama-memory-recurrent.h\"\n#include \"llama-impl.h\"\n#include <vector>\n#include <algorithm>\n\n/**\n * Scans the recurrent memory cells to identify and free \"orphaned\" slots.\n * \n * An orphaned slot is defined as a cell that is currently allocated (has a valid position)\n * but is not associated with any sequence ID. This state can occur if a sequence is removed\n * from a cell but the cell itself wasn't properly cleared, or during specific error recovery paths.\n * \n * This function performs the following actions for each orphaned cell:\n * 1. Resets the cell's position to -1 (marking it as empty).\n * 2. Clears any residual source or tail indices.\n * 3. Decrements the global 'used' counter.\n * \n * Note: This function does not modify the 'head' pointer, as the head optimization\n * is a heuristic for allocation speed, and correctness is maintained regardless of head position.\n * \n * @param mem The recurrent memory instance to clean.\n * @return The number of cells that were freed.\n */\nint32_t llama_memory_recurrent_clean_orphans(llama_memory_recurrent & mem) {\n    int32_t n_freed = 0;\n\n    // Iterate over all allocated cells in the memory\n    for (uint32_t i = 0; i < mem.size; ++i) {\n        auto & cell = mem.cells[i];\n\n        // Check if the cell is effectively \"used\" (has a position) \n        // but has no sequences associated with it.\n        // In llama-memory-recurrent.cpp, 'pos' is set to -1 when a cell is empty.\n        if (cell.pos >= 0 && cell.seq_id.empty()) {\n            // 1. Reset position to mark as empty\n            cell.pos = -1;\n\n"
+  }
+ ]
+}

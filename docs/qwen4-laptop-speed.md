@@ -726,6 +726,40 @@ Implemented and pinned in `../llama.cpp-qwen4-laptop` on local branch **`qwen4-c
   - **Zero VRAM/RAM leak:** Post-image VRAM held **`5,825–5,861 MiB`** (`1,925–1,961 MiB` free) across all 12 consecutive images; a 4-image check with `--cache-ram 0` confirmed flat RSS (`20,547 → 20,681 MiB`).
   - **2,089-token high-res test (`2400×3210` PNG):** `5.97 s` prompt+image eval, **`33.0 tok/s`** decode (vs `13.7 tok/s` with permanently pinned GPU ViT), VRAM peaked briefly at `7,049 MiB` and returned immediately to `5,859 MiB` (`1,927 MiB` free). Simulated tight VRAM (`MTMD_ONDEMAND_HEADROOM_MIB=3500`) cleanly triggered the automatic ephemeral CPU fallback.
 
+<a id="track-a-gguf-sweep"></a>
+
+#### Track A — Zero-C++ GGUF Repack & Runtime Sweep (`f754e88ba`, 2026-12-17)
+
+Tested all four zero-C++ architectural levers identified in [`prompt-imprinting-vs-caching.md` §7](prompt-imprinting-vs-caching.md#7-deep-dive-into-qwen4s-architecture-unexplored-speed--zero-context-knowledge-levers) without mutating the stock `UD-IQ4_XS` GGUF (using the streaming, low-RAM repacker [`repack_qwen4_gguf.py`](../bench/qwen4-speed/repack_qwen4_gguf.py) with hard-linked Shard 2, then deleting the temporary 20 GB files afterwards). All Track A runs executed on the same reboot session at flat `885 MHz` GPU SM clock (`Balanced` thermal mode, `on_ac=True`), giving zero clock-drift variance across A/B comparisons:
+
+- **A3 — `--override-kv qwen4exp.attention.indexer.top_k` (`1024` vs `2048` vs `4096`):**
+  - **4K-context KL divergence** (`-c 4096 --chunks 4`, 16,384 tokens vs native `2048`; [`kl-trackA3-topk1024.txt`](../bench/qwen4-speed/raw/kl-trackA3-topk1024.txt), [`kl-trackA3-topk4096.txt`](../bench/qwen4-speed/raw/kl-trackA3-topk4096.txt)):
+    - `top_k = 1024`: `PPL(Q)/PPL(base) = 1.0096 ± 0.0051` (+0.96% PPL), `Mean KLD = 0.0451 ± 0.0016`, `Same top p = 93.55%`.
+    - `top_k = 4096`: `PPL(Q)/PPL(base) = 1.0079 ± 0.0045` (+0.79% PPL), `Mean KLD = 0.0406 ± 0.0016`, `Same top p = 94.04%`.
+  - **Harness speed & peak server VRAM** (`64K -ub 4096 + MTP1`, `ledger.jsonl` `trackA3-topk*`):
+    - `top_k = 1024`: **`+5.6%–7.2%` faster long-context prefill** (`16K 544.4 → 575.2`, `32K 545.9 → 576.3`, `3.6K tool 477.4 → 511.8 tok/s`), `32K` decode `28.08 → 28.49 tok/s`, same VRAM (`5,275` vs `5,270 MiB`).
+    - `top_k = 4096`: **only `+127 MiB` extra VRAM** (`5,270 → 5,397 MiB` server peak — fits easily on 8 GB for large pinned vaults!), at `−2.2% to −4.2%` speed (`32K` prefill `534.1`, tool `459.5`, decode `26.91 tok/s`).
+- **A1 — Offline-merged `ffn_gate_up_exps` (`--merge-gate-up`, zero re-quantization, zero C++):**
+  - Interleaves all 41 `blk.L.ffn_{gate,up}_exps.weight` pairs into `blk.L.ffn_gate_up_exps.weight` (`911 → 870` tensors, patching `split.tensors.count: 912 → 871`) with raw quantized blocks copied bit-identically.
+  - **100% CPU-path KL check** (`-b 64 -ub 64`, `GGML_OP_OFFLOAD_MIN_BATCH=192`, [`kl-trackA1-gateup.txt`](../bench/qwen4-speed/raw/kl-trackA1-gateup.txt)): **`Mean KLD = 0.0454 ± 0.0015`** (identical to `kl-stage3-c2.txt`'s `0.0447` FP noise floor; `Max KLD = 2.36`).
+  - **Thermal-controlled ABBA `llama-bench`** ([`probe_trackA_abba.py`](../bench/qwen4-speed/probe_trackA_abba.py) → [`trackA1-gateup-abba-20261217.txt`](../bench/qwen4-speed/raw/trackA1-gateup-abba-20261217.txt), `NCMOE 40`, `-t 6`, `885 MHz` flat): **`pp32 +14.5%`** (`85.26 → 97.64 tok/s`), **`pp64 +9.4%`** (`105.57 → 115.50 tok/s`), `pp512 +0.7%`, **`tg256 +1.5%`** (`23.93 → 24.29 tok/s`; both `gateup` runs beat both `stock` runs on `pp32`, `pp64`, and `tg256`).
+- **A2a — Turing SM75 precision cleanup (`--bf16-to-f16 --router-f16 --merge-qkv`):**
+  - Converts all 24 `BF16` tensors (`67.5 MiB`: `blk.1.ple_{key,value}` + `11 × indexer.{q,k}_proj`) and 41 `F32` MoE routers (`82.0 → 41.0 MiB`) to `F16` (`max RMS error 5.5e-10`), and merges `11 × attn_{q,k,v} → attn_qkv` (`911 → 889` tensors).
+  - **KL check** ([`kl-trackA2a-f16-qkv.txt`](../bench/qwen4-speed/raw/kl-trackA2a-f16-qkv.txt)): **`PPL(Q)/PPL(base) = 1.0020 ± 0.0049`**, **`Mean KLD = 0.0442 ± 0.0015`**, **`Same top p = 94.31%`**.
+  - **ABBA `llama-bench`** ([`trackA2a-f16-qkv-abba-20261217.txt`](../bench/qwen4-speed/raw/trackA2a-f16-qkv-abba-20261217.txt), `885 MHz` flat): **`−94 MiB` VRAM** (`3,248 → 3,154 MiB`), **`pp512 +2.9%`** (`233.9 → 240.7`), **`pp2048 +3.1%`** (`256.4 → 264.4`), **`tg256 +3.6%`** (`22.98 → 23.80`).
+- **Combined Track A + A2b (`--blk40-exps-type q3_K` lossless MTP draft re-quantization):**
+  - Merging `ffn_gate_up_exps` doubles the temporary GPU prefill staging slice (`136 → 272 MiB`), raising `-ub 4096` peak server VRAM by `+110 MiB` (`5,265 → 5,375 MiB` in `trackA-all`). Re-quantizing **only `blk.40` MTP routed experts** from `Q5_K` (`528 MiB`) to `Q3_K` (`330 MiB`) via `libggml-base.so` (`trackA-blk40q3k`) reclaims **`198 MiB` VRAM** (`5,177 MiB` server peak = **`−88 MiB` below stock!**) with **100% bit-exact greedy parity** across all 6 prompts (`greedy_check.py trackA-blk40q3k --ref trackA-all`: `all same`) and *higher* measured code MTP acceptance (`ctx16k` `91.0%`, `agentic32k` `87.2% / 88.9%`):
+
+| Metric (`harness.py`, 64K `-ub 4096` + MTP1, `885 MHz` Balanced) | `trackA-stock-ctrl` | `trackA-all` (`gate_up` + `qkv` + `F16`) | **`trackA-blk40q3k`** (`+ blk.40 Q3_K`) | Change vs stock |
+|---|---:|---:|---:|---:|
+| 16K prefill / decode | 553.5 / 26.60 tok/s | **580.1** / 28.42 tok/s | 565.2 / **28.49 tok/s** (91.0% acc) | **+2.1–4.8% / +7.1%** |
+| Agentic 32K prefill / decode (t1) | 547.0 / 27.30 tok/s | **571.4 / 27.89 tok/s** | 557.0 / 27.87 tok/s (87.2% acc) | **+1.8–4.5% / +2.1%** |
+| Agentic 32K 3.5K tool / decode (t2) | 477.8 / 25.83 tok/s | **499.0** / 26.80 tok/s | 491.4 / **27.95 tok/s** (88.9% acc) | **+2.9–4.4% / +8.2%** |
+| Server peak VRAM (above `387 MiB` desktop) | 5,265 MiB | 5,375 MiB (+110) | **5,177 MiB** | **−88 MiB (−198 vs A-all)** |
+| KL vs `base.kld` (16,384 tok) | reference | `Mean KLD 0.0442`, `PPL 1.0020×` | **Bit-exact greedy** to `trackA-all` | **Lossless** |
+
+- **Takeaway:** All four transforms are verified safe and reproducible on any user's local copy via [`repack_qwen4_gguf.py`](../bench/qwen4-speed/repack_qwen4_gguf.py) without touching upstream `llama.cpp` or breaking stock `qwen4` / `qwen4oblit`.
+
 ### How long each item takes (estimate, 2026-12-13)
 
 Two kinds of numbers here. **[measured]** comes from this investigation's own record: the `time` field of
