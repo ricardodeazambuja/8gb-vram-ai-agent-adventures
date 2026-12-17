@@ -1,0 +1,34 @@
+# run_kl_vs_stock.sh (2026-12-16): qwen4oblit UD-IQ4_XS vs stock qwen4 UD-IQ4_XS
+# binary: f754e88ba mtmd: add MTMD_ONDEMAND=1 ephemeral GPU vision staging with automatic CPU fallback
+# flags:  -c 2048 --chunks 8 -ngl 99 -ncmoe 40 -fa on -t 6 -b 2048 -ub 1024
+# --- stock qwen4 ---
+0.02.909.360 I perplexity: calculating perplexity over 8 chunks, n_ctx=2048, batch_size=2048, n_seq=1
+1.04.638.381 I Final estimate: PPL = 3.1078 +/- 0.08409
+# --- qwen4oblit vs stock qwen4 ---
+1.03.078.576 I kl_divergence: computing over 8 chunks, n_ctx=2048, batch_size=2048, n_seq=1
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)                   :   3.219826 ±   0.087636
+Mean PPL(base)                :   3.095905 ±   0.082860
+Cor(ln(PPL(Q)), ln(PPL(base))):  92.93%
+Mean ln(PPL(Q)/PPL(base))     :   0.039247 ±   0.010158
+Mean PPL(Q)/PPL(base)         :   1.040028 ±   0.010564
+Mean PPL(Q)-PPL(base)         :   0.123921 ±   0.032392
+Mean    KLD:   0.190467 ±   0.006055
+Maximum KLD:  12.915913
+99.9%   KLD:   6.547922
+99.0%   KLD:   2.400055
+95.0%   KLD:   0.956191
+90.0%   KLD:   0.526758
+Median  KLD:   0.009670
+10.0%   KLD:   0.000014
+ 5.0%   KLD:   0.000003
+ 1.0%   KLD:   0.000000
+ 0.1%   KLD:  -0.000003
+Minimum KLD:  -0.000115
+Mean    Δp: -0.805 ± 0.150 %
+Maximum Δp: 98.218%
+99.9%   Δp: 87.729%
+99.0%   Δp: 46.215%
+Median  Δp: -0.002%
+RMS Δp    : 13.599 ± 0.315 %
+Same top p: 88.123 ± 0.358 %
