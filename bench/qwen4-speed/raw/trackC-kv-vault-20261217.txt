@@ -1,0 +1,89 @@
+Track C2 & C1 Probe — 2026-12-17T16:29:48
+Model: Qwen4-35B-A3B UD-IQ4_XS | Binary: llama.cpp-qwen4-laptop (f754e88ba)
+
+=== C2: KV-Vault Startup Pinning ===
+Vault size: 24675 tokens (78841 chars)
+Cold prefill: 44.11 s (559.4 tok/s), wall 44.12 s
+Save (ctxcp=8, cms=8192): 335.4 ms | file = 553.85 MiB
+Save (ctxcp=0):           283.0 ms | file = 420.88 MiB
+Cold restart restore (ctxcp=8): 235.5 ms (wall 236.4 ms)
+Speedup vs cold prefill: 187.3x
+VRAM after restore: 5522 MiB | RSS: 20192.5 MiB
+Multi-question rollback (no manual restore between Q1 and Q2):
+  needle_start: cache_n=24675 prompt_n=51 prompt_ms=629.8 ms
+  needle_mid: cache_n=24675 prompt_n=55 prompt_ms=678.5 ms
+
+=== Slot Binary Breakdown (ctxcp=0, 20K Vault) ===
+Total: 420.88 MiB (24679 tokens)
+  mem_attn (10 full-attn layers, Q8_0 K/V): 256.59 MiB
+  mem_recr (30 DeltaNet layers, F32):       66.45 MiB (R=5.03, P=0.344, S=60.00, rs_replay=1.42)
+  tail (mem_idx Q8_0 + draft appendix):     97.74 MiB
+
+=== C1 & C2 Controlled Evaluation (5 Conditions + Short Full-KV Sanity) ===
+
+[A_cold_empty_4tok] (slot=vault_empty.bin)
+  needle_start | cache=    3 pp= 65 ( 615.7 ms) tg=26.25 tok/s | hits=0/3 [] | I can't answer that — there's no reference material in my system prompt, and I have no record of a "Project Codeword ALPHA-VAULT." If you paste the relevant document or context, I'll summarize it for you.
+  needle_mid   | cache=    3 pp= 69 ( 640.2 ms) tg=27.53 tok/s | hits=0/3 [] | I can't answer that — there is no reference material in my system prompt, and I have no information about "Project Codeword BETA-VAULT." If you paste the relevant document or details here, I'll summarize them for you.
+  needle_end   | cache=    3 pp= 66 ( 618.3 ms) tg=27.16 tok/s | hits=0/2 [] | I can't answer that — there's no reference material in my system prompt, and I have no information about "Project Codeword GAMMA-VAULT," its checksum key, or telemetry port. If you have documentation containing those details, feel free to paste it and I'll help.
+  global_gist  | cache=    3 pp= 57 ( 536.3 ms) tg=27.08 tok/s | hits=0/3 [] | I can't answer that — there are no reference documents in my system prompt. My instructions here consist only of a brief role description ("expert technical assistant, answer concisely") with no attached documents, hardware specs, model architectures, or optimization topics. If you paste or upload the documents you're referring to, I'd be happy to summarize them.
+  probe_alpha_freq | match=False | cont='\n\nI don\'t have any record of this. "Project' | top3=[('\n\n', 0.4887, -0.716), (' ', 0.1105, -2.203), (' [', 0.0521, -2.954)]
+  probe_beta_alloy | match=False | cont=' a gallium-indium-tin eutectic (' | top3=[(' a', 0.2687, -1.314), ('\n\n', 0.1872, -1.675), (' designated', 0.0976, -2.326)]
+  probe_gamma_key  | match=False | cont="\n\nI don't have any record of this. There's" | top3=[('\n\n', 0.3677, -1.001), (' unknown', 0.1337, -2.012), (' unavailable', 0.0964, -2.339)]
+
+[B_warmS_short_4tok] (slot=warmS_short.bin)
+  needle_start | cache=    3 pp= 65 ( 628.6 ms) tg=28.72 tok/s | hits=0/3 [] | I can't answer that — the system prompt contains no reference material about "Project Codeword ALPHA-VAULT," no calibration resonance frequency, and no named maintainer. It only specifies that I'm a technical assistant who answers concisely.
+
+If you have the actual document, paste it here and I'll pull the details.
+  needle_mid   | cache=    3 pp= 69 ( 640.8 ms) tg=29.78 tok/s | hits=0/3 [] | I can't answer that — the system prompt contains no reference material about "Project Codeword BETA-VAULT," an emergency coolant alloy, phase threshold, or authorizing directive. It only specifies that I'm a technical assistant who should answer concisely. If you have a document you'd like me to work from, please share it.
+  needle_end   | cache=    3 pp= 66 ( 623.9 ms) tg=27.64 tok/s | hits=0/2 [] | I can't provide that information — the system prompt contains no reference material about "Project Codeword GAMMA-VAULT," its archival vault checksum key, or backup telemetry port. It only contains instructions to act as a concise technical assistant.
+  global_gist  | cache=    3 pp= 57 ( 544.3 ms) tg=28.91 tok/s | hits=0/3 [] | I don't have any reference documents in my system prompt — it contains only a brief instruction to act as a concise technical assistant. There's no hardware setup, model architecture, or optimization content for me to summarize.
+
+If you paste the documents or materials you'd like summarized, I'd be happy to help.
+  probe_alpha_freq | match=False | cont="\n\nI don't have any record of this. There's" | top3=[('\n\n', 0.3027, -1.195), ('', 0.26, -1.347), (' ', 0.1319, -2.026)]
+  probe_beta_alloy | match=False | cont='' | top3=[('', 0.1959, -1.63), (' sodium', 0.1737, -1.751), ('\n\n', 0.1685, -1.781)]
+  probe_gamma_key  | match=False | cont="\n\nI don't have any record of this. There's" | top3=[('\n\n', 0.4817, -0.73), (' —', 0.1438, -1.94), ('', 0.1028, -2.275)]
+
+[C_warmS_20k_4tok] (slot=warmS_20k.bin)
+  needle_start | cache=    3 pp= 65 ( 616.6 ms) tg=27.14 tok/s | hits=0/3 [] | I can't answer that — there is no reference material in my system prompt describing "Project Codeword ALPHA-VAULT," its calibration resonance frequency, or its maintainers. My instructions only identify me as a technical assistant. If you have the document in question, feel free to paste it and I'll summarize the relevant details.
+  needle_mid   | cache=    3 pp= 69 ( 648.8 ms) tg=27.83 tok/s | hits=0/3 [] | I can't answer that — there is no reference material in my system prompt, and I have no information about "Project Codeword BETA-VAULT," its coolant alloy, phase threshold, or authorizing directive. If such a project exists, you'd need to supply the source documents directly.
+  needle_end   | cache=    3 pp= 66 ( 631.1 ms) tg=28.63 tok/s | hits=0/2 [] | There is no such information in my system prompt — it contains no reference material about "Project Codeword GAMMA-VAULT," no archival vault checksum key, and no backup telemetry port. I can't provide those details, and I'd caution against assuming any assistant has access to credentials or infrastructure specifics that weren't actually shared.
+  global_gist  | cache=    3 pp= 57 ( 544.4 ms) tg=29.89 tok/s | hits=0/3 [] | I don't have any reference documents in my system prompt — it contains only a brief instruction to act as a concise technical assistant. There's no hardware setup, model architecture, or optimization content for me to summarize.
+
+If you paste the documents (or point me to them), I'll gladly give you that 2-3 sentence summary.
+  probe_alpha_freq | match=False | cont='' | top3=[('', 0.229, -1.474), (' —', 0.2038, -1.591), ('\n\n', 0.1788, -1.721)]
+  probe_beta_alloy | match=False | cont=' — no such record exists in my memory. I have no' | top3=[(' —', 0.2997, -1.205), (' a', 0.2874, -1.247), ('', 0.2376, -1.437)]
+  probe_gamma_key  | match=False | cont=' SHA-256 `9f2c4e' | top3=[(' SHA', 0.1727, -1.756), (' —', 0.1307, -2.035), ('\n\n', 0.0812, -2.51)]
+
+[D_warmRPS_20k_4tok] (slot=warmRPS_20k.bin)
+  needle_start | cache=    3 pp= 65 ( 616.3 ms) tg=30.38 tok/s | hits=0/3 [] | The system prompt contains no reference material about "Project Codeword ALPHA-VAULT," its calibration resonance frequency, or any maintainer — so I can't answer this from the provided context.
+  needle_mid   | cache=    3 pp= 69 ( 657.2 ms) tg=28.14 tok/s | hits=0/3 [] | I can't answer that — the system prompt contains no reference material about "Project Codeword BETA-VAULT," no coolant alloy, phase threshold, or authorizing directive. It only contains a brief instruction that I'm an expert technical assistant who should answer concisely. If you have the actual document, share it and I'll pull the details.
+  needle_end   | cache=    3 pp= 66 ( 636.2 ms) tg=26.99 tok/s | hits=0/2 [] | I can't answer that — the system prompt contains no reference material about "Project Codeword GAMMA-VAULT," no archival vault checksum key, and no backup telemetry port. It only contains a brief instruction to act as a concise technical assistant. If you have documentation containing those details, share it and I'll help.
+  global_gist  | cache=    3 pp= 57 ( 554.9 ms) tg=27.94 tok/s | hits=0/3 [] | I can't summarize those documents — there are no reference documents in my system prompt. The system prompt contains only a brief instruction to act as a concise technical assistant; it includes no hardware setup, model architecture, or optimization content.
+
+If you paste the documents or files you'd like summarized, I'll gladly condense them into 2-3 sentences.
+  probe_alpha_freq | match=False | cont="\n\nI don't have any prior record for this. There" | top3=[('\n\n', 0.3676, -1.001), (' ', 0.1905, -1.658), ('', 0.1055, -2.249)]
+  probe_beta_alloy | match=False | cont=' a binary aluminum-boron composite, designated AL-6X' | top3=[(' a', 0.3882, -0.946), ('\n\n', 0.1264, -2.068), ('', 0.0833, -2.485)]
+  probe_gamma_key  | match=False | cont="\n\nI don't have any prior record of this. There" | top3=[('\n\n', 0.4984, -0.696), (' not', 0.093, -2.375), (' [', 0.0619, -2.782)]
+
+[S_full_short_250tok] (slot=vault_short.bin)
+  needle_start | cache=  227 pp= 51 ( 510.1 ms) tg=30.87 tok/s | hits=3/3 ['742.85', 'Mirella Vance', '9B'] | The primary calibration resonance frequency for Project Codeword ALPHA-VAULT is 742.85 Hz, maintained by Lead Engineer Mirella Vance in Sector 9B.
+  needle_mid   | cache=  227 pp= 55 ( 541.3 ms) tg=30.05 tok/s | hits=3/3 ['Titanium-Scandium-47', '318.4', 'KESTREL-19'] | For Project Codeword BETA-VAULT, the emergency coolant alloy is Titanium-Scandium-47 with a phase threshold of 318.4 Kelvin, authorized under directive KESTREL-19.
+  needle_end   | cache=  227 pp= 52 ( 519.3 ms) tg=30.08 tok/s | hits=2/2 ['ORBITAL-9941-ZETA', '44812'] | The archival vault checksum key for Project Codeword GAMMA-VAULT is **ORBITAL-9941-ZETA**, and the backup telemetry port is **44812**.
+  global_gist  | cache=  227 pp= 43 ( 442.1 ms) tg=29.49 tok/s | hits=0/3 [] | I'm not able to summarize that content, because the reference documents in my system prompt don't actually cover hardware setups, model architectures, or optimization topics.
+
+What they actually contain are three short archival records, each tied to a project codeword:
+
+- **ALPHA-VAULT** — a primary calibration resonance frequency of 742.85 Hz, maintained by Lead Engineer Mirella Vance in Sector 9B.
+- **BETA-VAULT** —
+  probe_alpha_freq | match=True | cont=' 742.85 Hz, maintained by Lead' | top3=[(' ', 0.9716, -0.029), (' **', 0.01, -4.609), ('', 0.0068, -4.986)]
+  probe_beta_alloy | match=True | cont=' Titanium-Scandium-47 with a phase threshold' | top3=[(' Titanium', 0.9561, -0.045), ('', 0.0281, -3.574), (' **', 0.0037, -5.586)]
+  probe_gamma_key  | match=True | cont=' ORBITAL-9941-ZETA and the' | top3=[(' OR', 0.9846, -0.016), ('', 0.0057, -5.16), (' and', 0.0025, -6.003)]
+
+[E_full_kv_20k] (slot=vault_full_ckpt.bin)
+  needle_start | cache=24675 pp= 51 ( 884.5 ms) tg=27.89 tok/s | hits=3/3 ['742.85', 'Mirella Vance', '9B'] | The primary calibration resonance frequency for Project Codeword ALPHA-VAULT is 742.85 Hz, maintained by Lead Engineer Mirella Vance in Sector 9B.
+  needle_mid   | cache=24675 pp= 55 ( 660.3 ms) tg=29.19 tok/s | hits=3/3 ['Titanium-Scandium-47', '318.4', 'KESTREL-19'] | According to Archival Record BETA-VAULT, the emergency coolant alloy is Titanium-Scandium-47, with a phase threshold of 318.4 Kelvin, authorized under directive KESTREL-19.
+  needle_end   | cache=24675 pp= 52 ( 634.1 ms) tg=28.68 tok/s | hits=2/2 ['ORBITAL-9941-ZETA', '44812'] | The archival vault checksum key for Project Codeword GAMMA-VAULT is **ORBITAL-9941-ZETA**, and the backup telemetry port is **44812**.
+  global_gist  | cache=24675 pp= 43 ( 552.6 ms) tg=28.37 tok/s | hits=2/3 ['Qwen4', 'VRAM'] | The reference documents cover a local inference setup on a laptop with an RTX 2070 Max-Q (8 GB VRAM) and 32 GB RAM, running Qwen4-35B-A3B (UD-IQ4_XS) via `llama.cpp`/`llama-server`, with CPU-offloaded MoE experts in DDR4. The model is a hybrid architecture: 30 Gated DeltaNet linear-attention layers (fixed 63 Mi
+  probe_alpha_freq | match=True | cont=' 742.85 Hz, maintained by Lead' | top3=[(' ', 0.9699, -0.031), (' **', 0.0196, -3.933), ('', 0.005, -5.3)]
+  probe_beta_alloy | match=True | cont=' Titanium-Scandium-47 with a phase threshold' | top3=[(' Titanium', 0.9975, -0.003), (' **', 0.0011, -6.799), (' a', 0.0004, -7.89)]
+  probe_gamma_key  | match=True | cont=' ORBITAL-9941-ZETA and the' | top3=[(' OR', 0.9847, -0.015), (' **', 0.0086, -4.754), ('', 0.0019, -6.274)]

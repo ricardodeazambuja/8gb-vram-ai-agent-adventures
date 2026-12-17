@@ -199,12 +199,33 @@ layers take only **~13 KiB/token** (`q8_0` KV) with a fixed 2,048-token attentio
 
 #### Capacity & restore-time budget on 8 GB VRAM
 
-| Prefix size | Fits comfortably in | Approx. Qwen4 slot `.bin` size | Cold prefill (`556–699 tok/s`) | NVMe `action=restore` |
+Measured slot binary footprint (`q8_0` KV + MTP `rs_replay` enabled, `-ctxcp 0`): **`66.45 MiB` fixed**
+(`60.00 MiB` DeltaNet `S` + `5.03 MiB` `R` + `0.34 MiB` `blk.1` PLE conv `P` + `1.42 MiB` `rs_replay`) plus
+**`~14.7 KiB/token`** (`10.65 KiB/tok` `mem_attn` K/V + `4.06 KiB/tok` `mem_idx` + draft). Each automatic
+recurrent checkpoint saved in the slot appendix (`--ctx-checkpoints`, default `8`, `--checkpoint-min-step 8192`)
+adds `~66.5 MiB` on disk and enables instant multi-turn rollback to the vault boundary.
+
+| Prefix size | Fits comfortably in | Qwen4 slot `.bin` (`-ctxcp 0` / w/ ckpt) | Cold prefill (`530–699 tok/s`) | NVMe `action=restore` |
 |---:|---|---:|---:|---:|
-| ~3K tokens (normal `pi` prompt) | `CTX=65536` (default) | ~100 MiB | ~4–5 s | ~0.2 s |
-| ~16K tokens (distilled handbook/map) | `CTX=65536` (default) | ~270 MiB | ~23–29 s | ~0.5 s |
-| ~32K tokens (compact book / vault) | `CTX=65536` (leaves ~32K for chat) | ~480 MiB | ~45–60 s | ~0.8 s |
-| ~64K–80K tokens (full technical book) | `CTX=131072` (opt-in; auto `-ub 2048`) | ~0.9–1.1 GiB | ~100–145 s | ~1.5 s |
+| ~3K tokens (normal `pi` prompt) | `CTX=65536` (default) | ~110 MiB / ~110 MiB | ~4–5 s | ~0.1 s |
+| **24,675 tokens (measured, 2026-12-17)** | **`CTX=65536` (default)** | **`420.88 MiB` / `553.85 MiB`** | **`44.11 s` (`559.4 tok/s`)** | **`235.5 ms` (`187.3×` faster)** |
+| ~32K tokens (compact book / vault) | `CTX=65536` (leaves ~32K for chat) | ~525 MiB / ~725 MiB | ~55–60 s | ~0.3–0.4 s |
+| ~64K–80K tokens (full technical book) | `CTX=131072` (opt-in; auto `-ub 2048`) | ~1.0–1.2 GiB / ~1.4 GiB | ~110–145 s | ~0.6–0.9 s |
+
+> **Measured receipt (2026-12-17, [`probe_trackC_kv_vault.py`](../bench/qwen4-speed/probe_trackC_kv_vault.py),
+> raw log [`trackC-kv-vault-20261217.txt`](../bench/qwen4-speed/raw/trackC-kv-vault-20261217.txt)):** On stock
+> `qwen4` (`UD-IQ4_XS`, pinned `f754e88ba`, `CTX=65536`, `MTP=1`, `-ctk q8_0 -ctv q8_0`), prefilling a real
+> **24,675-token** (`78.8 KB`) technical doc vault containing 3 synthetic needles (start, middle, end) took
+> **`44.11 s`** (`559.4 tok/s`, peak VRAM `5,652 MiB`, RSS `22.0 GiB`). Saving slot 0 took **`335.4 ms`**
+> (`553.85 MiB` with `-ctxcp 8 -cms 8192`; `283.0 ms` / `420.88 MiB` with `-ctxcp 0`). After a full cold
+> server restart, `/slots/0?action=restore` restored all 24,675 tokens in **`235.5 ms` (`236.4 ms` wall,
+> `187.3×` faster than cold prefill)** with **`0 MiB` extra VRAM** (`5,522 → 5,522 MiB`, RSS `20.2 GiB`).
+> Every query achieved **`cache_n = 24,675 / 24,675` (`100%` prefix reuse)**, evaluated only the `43–55`
+> question tokens (`TTFT = 553–885 ms`, decode `27.9–29.2 tok/s`), rolled back cleanly across independent
+> questions without manual restore (`cache_n = 24,675` on Turn 2, `678.5 ms`), and scored **`100%` exact
+> needle recall** across start (`742.85 Hz` / `Mirella Vance` / `Sector 9B`), middle (`Titanium-Scandium-47` /
+> `318.4 K` / `KESTREL-19`), and end (`ORBITAL-9941-ZETA` / `44812`) plus `97.0%–99.8%` first-token
+> continuation confidence.
 
 #### End-to-end workflow (build once, restore in < 1 s at startup)
 
@@ -842,13 +863,21 @@ Gated DeltaNet updates `S` via online delta-rule associative memory
 ($S_t = \alpha_t S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$ [[4]](#references)), two
 zero-context mechanisms arise:
 
-- **Zero-training "Warm-State / Evicted-KV" probe:** Prefill a domain guide, preserve the `63.09 MiB`
-  recurrent state `S`, clear the QSA KV + indexer caches, and reset sequence position to `0` (`0` context
-  tokens used, `0` extra VRAM). Note from `llama-memory-recurrent.cpp` (lines 223–260) and
-  `llama-memory-hybrid-idx.cpp` (lines 254–294): stock `seq_rm` refuses partial recurrent erasure, so testing
-  this requires a small patch or writing a custom slot file (`mem_attn` empty, `mem_recr` populated, `mem_idx`
-  empty). *Honest limit:* single-pass decay $\alpha_t$ fades early passages, so raw warm-state mostly retains
-  domain framing, tone, and late-chapter concepts rather than exact early-page facts.
+- **Zero-training "Warm-State / Evicted-KV" probe — empirically tested (2026-12-17) and REJECTED for factual
+  recall:** Using a byte-exact Qwen4 slot-file splicer
+  ([`probe_trackC_kv_vault.py`](../bench/qwen4-speed/probe_trackC_kv_vault.py),
+  [`trackC-kv-vault-20261217.txt`](../bench/qwen4-speed/raw/trackC-kv-vault-20261217.txt)), we extracted the
+  exact warmed `60.00 MiB` FP32 `S` matrices (and full `66.45 MiB` `R + P + S + rs_replay` state) from both a
+  **227-token mini-vault** (minimal decay) and the **24,675-token vault**, spliced them into a 3-token empty
+  slot (`mem_attn = 3` cells, `mem_idx = 3` cells), and restored via `/slots/0?action=restore`. Although
+  restoration succeeded cleanly (`cache_n = 3`) and measurably shifted deterministic next-token logprobs across
+  all conditions, **all three warm-state-only conditions (`B: 227-tok S`, `C: 24.7K-tok S`, `D: 24.7K-tok
+  R+P+S`) scored `0/8` exact needle recall, `0/3` global topic gist, and `0/3` continuation probes (`0%`)** —
+  vs. `100%` (`8/8` + `3/3`) with full KV (`mem_attn` + `mem_idx`) on the exact same prompts. *Architectural
+  takeaway:* in a 3:1 hybrid DeltaNet + QSA model, factual retrieval/copy circuits live in the 10 QSA
+  full-attention layers; evicting `mem_attn` + `mem_idx` breaks retrieval even over 227 tokens. Do **not**
+  use raw warm-state eviction on Qwen4 — use full [§3.1 KV-Vault startup pinning](#31-pinning-a-book-or-knowledge-vault-in-qwen4s-kv-cache-at-startup)
+  (which already restores 24.7K tokens in `235.5 ms`).
 - **Gradient-trained Initial State ("State Tuning"):** Following **RWKV-7 State Tuning** (Xiao et al., 2025
   [[50]](#references)) and neural-memory test-time memorization in **Titans** (Behrouz et al., 2025
   [[51]](#references)), freeze 100% of Qwen4's weights and optimize *only* the `15.7M`-parameter initial state
