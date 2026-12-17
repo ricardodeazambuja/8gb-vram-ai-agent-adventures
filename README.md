@@ -161,6 +161,7 @@ has them all.
 | [The vision probe](docs/vision-probe.md) | OCR, boxes, charts, counting, CAD drawings |
 | [The visual control probe](docs/visual-control.md) | Look, decide, call a tool: dials, buttons, traffic lights, a grid robot |
 | [Fine-tuning](docs/fine-tuning.md) | Teaching vision models to call tools and steer: LoRA vs IA3 vs training only the norms, and serving the result from llama.cpp |
+| [Prompt imprinting vs. caching](docs/prompt-imprinting-vs-caching.md) | Should you bake system prompts into weights with LoRA / context distillation, or rely on KV & slot caching and steering vectors? |
 | [Making pictures](docs/image-generation.md) | Image generators on 8 GB: FLUX.2 Klein, Iris-3B and SDXL side by side |
 | [How it fits](docs/how-it-fits.md) | The tricks that make big models fit in 8 GB, explained |
 | [**Qwen4 laptop optimization**](docs/qwen4-laptop-speed.md) | How we took Qwen4-35B-A3B from 16 → 35 tok/s code decode, 276 → 699 tok/s prefill, and 34 → 16 s vision with 0 MiB idle VRAM — lossless, with [infographic](docs/qwen4-laptop-speed-infographic.png) |
