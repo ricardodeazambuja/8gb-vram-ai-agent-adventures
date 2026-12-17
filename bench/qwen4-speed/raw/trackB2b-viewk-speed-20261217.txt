@@ -1,0 +1,26 @@
+=== 1. KL verification of zero-overhead view_k=7 vs base.kld ===
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean PPL(Q)/PPL(base)         :   1.008191 ±   0.010965
+Mean    KLD:   0.111066 ±   0.004244
+Same top p: 90.371 ± 0.461 %
+
+=== 2. Bracketed llama-bench speed on qwen4oblit-fast (UD-IQ4_XS-fast, pp64 + tg256) ===
+--- base_1 () ---
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        120.69 ± 2.09 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         29.59 ± 0.35 |
+--- view_k7_all (QWEN4_B2B_MODE=view_k QWEN4_B2B_MAX_K=7 QWEN4_B2B_LAYERS=0-39) ---
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        134.09 ± 7.07 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         33.10 ± 0.18 |
+--- view_k7_L2_38 (QWEN4_B2B_MODE=view_k QWEN4_B2B_MAX_K=7 QWEN4_B2B_LAYERS=2-38) ---
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        129.98 ± 4.60 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         32.64 ± 0.12 |
+--- view_k6_all (QWEN4_B2B_MODE=view_k QWEN4_B2B_MAX_K=6 QWEN4_B2B_LAYERS=0-39) ---
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        146.29 ± 7.66 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         35.12 ± 0.13 |
+--- topp85_ren0 (QWEN4_B2B_MODE=top_p QWEN4_B2B_ALPHA=0.85 QWEN4_B2B_MIN_K=5 QWEN4_B2B_RENORM=0 QWEN4_B2B_LAYERS=0-39) ---
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        126.88 ± 4.31 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         32.58 ± 0.07 |
+[B2B_SUMMARY] active_layers=40/40 | active_mean_k=6.8551 | global_mean_k=6.8551 | mean_drop_mass=0.0992 (tok_layers=28011)
+--- base_2 () ---
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |            pp64 |        109.10 ± 3.67 |
+| qwen4exp 35B.A3B IQ4_XS - 4.25 bpw |  29.59 GiB |    56.38 B | CUDA       |  99 |         40 |    4096 |     4096 |   q8_0 |   q8_0 |   1 |           tg256 |         29.80 ± 0.12 |

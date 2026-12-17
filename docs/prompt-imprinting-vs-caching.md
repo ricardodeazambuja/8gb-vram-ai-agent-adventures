@@ -778,16 +778,26 @@ layer-first prefill, **C6** `ngram-mod` + MTP):
      Confirmed `100%` bit-exact parity and identical MTP acceptance (`94.6% / 70.5%`), but halving GPU-resident
      `blk.40` experts (`16.5 → 8.25 MiB`) saved only ~`0.03 ms`/step (`+0.9%`).
 
-3. **Dynamic Top-P / confidence-gated MoE routing — empirically tested (2026-12-17) and REJECTED training-free:**
-   - Implemented env-gated Dynamic Top-P (`k ∈ [3, 8]`, Huang et al., ACL 2024 [[45]](#references)) alongside
-     Static Top-K controls in an isolated worktree ([qwen4-laptop-speed.md](qwen4-laptop-speed.md#track-b-cpp-sweep),
-     [`trackB2-kl-pareto-20261217.txt`](../bench/qwen4-speed/raw/trackB2-kl-pareto-20261217.txt),
-     [`trackB2-speed-pareto-20261217.txt`](../bench/qwen4-speed/raw/trackB2-speed-pareto-20261217.txt)).
-   - Although DDR4 decode speedup scaled strongly (`+17.0%` at `k = 6`, `+27.6%` at `k = 5`), Qwen4's tightly
-     balanced 256-expert router degraded sharply even when dropping a single expert (`k = 7`: `PPL 1.043×`,
-     `Mean KLD 0.132`; `k = 6`: `PPL 1.112×`, `KLD 0.271`; `k = 5`: `PPL 1.234×`, `KLD 0.468`), and at matched
-     `mean_k ≈ 6.0`, **Static `k = 6` beat Dynamic `top_p = 0.80` on both speed (`34.10` vs `33.04 tok/s`) and
-     KL (`0.271` vs `0.290`)**. Not viable without routing-aware fine-tuning.
+3. **Dynamic Top-P / no-renorm Top-K MoE pruning — empirically tested (2026-12-17) with a critical `RENORM=0` discovery:**
+   - Initial renormalized (`w_j / sum_kept`) Dynamic Top-P (`k ∈ [3, 8]`, Huang et al., ACL 2024 [[45]](#references))
+     and Static Top-K sweeps degraded quality steeply (`k = 7`: `PPL 1.053×`, `KLD 0.146`; `k = 6`: `PPL 1.114×`,
+     `KLD 0.306`), and Static `k = 6` beat Dynamic `top_p = 0.80` on both speed and KL
+     ([qwen4-laptop-speed.md](qwen4-laptop-speed.md#track-b-cpp-sweep)).
+   - **Follow-up B2b discovery (`RENORM=0` + zero-overhead `view_k`):** Profiling all 40 layers
+     ([`trackB2b-router-profile-20261217.txt`](../bench/qwen4-speed/raw/trackB2b-router-profile-20261217.txt)) and
+     ablating normalization ([`trackB2b-ablations-20261217.txt`](../bench/qwen4-speed/raw/trackB2b-ablations-20261217.txt))
+     proved that **renormalizing surviving weights was the primary villain** — inflating kept routed experts
+     against Qwen4's unscaled `ffn_shexp` and 4-stream `res_hc` residual. Computing normal top-8 softmax weights
+     and dropping the smallest expert(s) **without renormalizing (`RENORM=0`)** cut PPL loss **`2.4×`–`10×`**:
+     - Zero-overhead **`view_k=7` (`RENORM=0`)** (2-line `ggml_view` slice of descending `topk-moe.cu` output,
+       no custom ops): **`PPL = 1.0082×`** (`1.0062×` on `blk.2..38`, vs `1.0041×` FP noise floor and `1.0534×`
+       for renormalized `k=7`), `Mean KLD = 0.111`, **`+11.5%` decode (`29.70 → 33.10 tok/s`)** and **`+16.7%`
+       `pp64`** stacked directly on top of `UD-IQ4_XS-fast` ([`trackB2b-viewk-speed-20261217.txt`](../bench/qwen4-speed/raw/trackB2b-viewk-speed-20261217.txt)).
+     - Zero-overhead **`view_k=6` (`RENORM=0`)**: **`PPL = 1.0479×`** (vs `1.1142×` renormalized), `KLD = 0.210`,
+       **`+18.3%` decode (`35.12 tok/s`)** and **`+27.3%` `pp64`**.
+     - Dynamic `top_p=0.85` (`min_k=5`, `RENORM=0`, `mean_k=6.71`): **`PPL = 1.0091×`** (10× better than
+       `1.0937×` renormalized), `KLD = 0.145`, but slower (`32.58 tok/s`) than zero-overhead `view_k=7` (`33.10 tok/s`)
+       due to `ggml_map_custom2` dispatch overhead.
 
 4. **Static per-expert frequency pinning (`1.625 MiB`/expert) instead of whole layers or LRU caches:**
    - Moving one whole layer (`NCMOE 40 → 39`) costs `416 MiB` of VRAM for 256 experts, most of which rarely

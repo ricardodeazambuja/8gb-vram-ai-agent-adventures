@@ -1,0 +1,407 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 4c6b478d2..d8184ef44 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -3265,7 +3265,10 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+         for (int64_t i1 = 0; i1 < ids->ne[1]; i1++) {
+             for (int64_t i0 = 0; i0 < ids->ne[0]; i0++) {
+                 const int32_t id = st.ids_data[i1*ids->nb[1]/sizeof(int32_t) + i0*ids->nb[0]/sizeof(int32_t)];
+-                GGML_ASSERT(id >= 0 && id < n_expert);
++                if (id < 0) {
++                    continue;
++                }
++                GGML_ASSERT(id < n_expert);
+                 st.used[id] = true;
+             }
+         }
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 1db3be83e..ff64c7a48 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -21,13 +21,330 @@
+ #include <cmath>
+ #include <algorithm>
+ #include <array>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
++#include <mutex>
+ #include <numeric>
+ #include <random>
+ #include <sstream>
+ #include <string>
+ #include <unordered_set>
+ 
++// Track B2b diagnostic probe: per-layer router profiler + ablation of:
++//   - modes: profile | min_p (w_j >= alpha*w_0) | raw_min_p | raw_p | raw_top_p | abs_p | top_p | static_k
++//   - renorm: 0 (keep original w_j, skip weights op!) vs 1 (renormalize kept weights to 1.0)
++//   - layer filter: QWEN4_B2B_LAYERS ("0-39", "4-35", "6-33", "gdn", "gdn:4-35", "qsa", etc.)
++enum qwen4_b2b_mode {
++    B2B_OFF = 0,
++    B2B_PROFILE,
++    B2B_MIN_P,      // keep if r < min_k || w[r] >= alpha * w[0]
++    B2B_ABS_P,      // keep if r < min_k || w[r] >= alpha
++    B2B_RAW_P,      // keep if r < min_k || w_raw[r] >= alpha (256-expert pre-norm prob)
++    B2B_RAW_TOP_P,  // keep if r < min_k || cum_raw < alpha (256-expert pre-norm cumulative mass)
++    B2B_TOP_P,      // post-norm cumulative mass (original B2)
++    B2B_STATIC_K,   // keep top max_k via custom op
++    B2B_VIEW_K,     // ZERO-OVERHEAD zero-copy view slice of topk_moe output (no renorm, no custom op!)
++};
++
++struct qwen4_b2b_cfg {
++    qwen4_b2b_mode mode   = B2B_OFF;
++    float          alpha  = 0.0f;
++    int32_t        min_k  = 2;
++    int32_t        max_k  = 8;
++    bool           renorm = false;
++    bool           profile = false;
++    bool           layer_mask[64] = {};
++};
++
++struct qwen4_b2b_layer_ctx {
++    int32_t il;
++    const qwen4_b2b_cfg * cfg;
++};
++
++struct qwen4_b2b_layer_stats {
++    std::mutex mu;
++    int64_t n_tok = 0;
++    int64_t kept_sum = 0;
++    double  sum_raw8 = 0.0;
++    double  sum_w0 = 0.0;
++    double  sum_w7 = 0.0;
++    double  sum_ratio7 = 0.0;
++    double  sum_ratio6 = 0.0;
++    double  sum_ratio5 = 0.0;
++    int64_t lt_r10 = 0; // count of slots (out of 8*n_tok) with w_j < 0.10 * w_0
++    int64_t lt_r20 = 0;
++    int64_t lt_r30 = 0;
++    int64_t lt_r40 = 0;
++    int64_t lt_r50 = 0;
++    double  dropped_mass = 0.0;
++};
++
++static qwen4_b2b_layer_stats g_b2b_stats[64];
++static qwen4_b2b_layer_ctx   g_b2b_lctx[64];
++static std::once_flag        g_b2b_atexit_flag;
++
++static void qwen4_b2b_dump_stats() {
++    int64_t tot_tok = 0, tot_kept = 0;
++    double tot_drop = 0.0;
++    bool any = false;
++    for (int il = 0; il < 64; ++il) {
++        if (g_b2b_stats[il].n_tok > 0) { any = true; break; }
++    }
++    if (!any) return;
++    const bool prof = std::getenv("QWEN4_B2B_PROFILE") && std::atoi(std::getenv("QWEN4_B2B_PROFILE")) != 0;
++    if (prof) {
++        std::fprintf(stderr,
++            "[B2B_PROFILE] L  type |    n_tok | raw8  |  w0   |  w7   | w7/w0 | w6/w0 | w5/w0 | <0.10 <0.20 <0.30 <0.40 <0.50 | mean_k | drop_w\n");
++    }
++    for (int il = 0; il < 40; ++il) {
++        auto & s = g_b2b_stats[il];
++        if (s.n_tok == 0) continue;
++        tot_tok  += s.n_tok;
++        tot_kept += s.kept_sum;
++        tot_drop += s.dropped_mass;
++        if (prof) {
++            const double nt = (double) s.n_tok;
++            const double ns = nt * 8.0;
++            std::fprintf(stderr,
++                "[B2B_PROFILE] %2d %s | %8lld | %.3f | %.3f | %.3f | %.3f | %.3f | %.3f | %4.1f%% %4.1f%% %4.1f%% %4.1f%% %4.1f%% |  %.3f |  %.4f\n",
++                il, (il % 4 == 3 ? "QSA" : "GDN"), (long long) s.n_tok,
++                s.sum_raw8 / nt, s.sum_w0 / nt, s.sum_w7 / nt,
++                s.sum_ratio7 / nt, s.sum_ratio6 / nt, s.sum_ratio5 / nt,
++                100.0 * s.lt_r10 / ns, 100.0 * s.lt_r20 / ns, 100.0 * s.lt_r30 / ns,
++                100.0 * s.lt_r40 / ns, 100.0 * s.lt_r50 / ns,
++                (double) s.kept_sum / nt, s.dropped_mass / nt);
++        }
++    }
++    if (tot_tok > 0) {
++        // Note: layers NOT in layer_mask ran at full k=8; compute global effective mean_k across all 40 layers
++        int64_t max_nt = 0;
++        for (int il = 0; il < 40; ++il) {
++            if (g_b2b_stats[il].n_tok > max_nt) max_nt = g_b2b_stats[il].n_tok;
++        }
++        int active_layers = 0;
++        for (int il = 0; il < 40; ++il) {
++            if (g_b2b_stats[il].n_tok > 0) active_layers++;
++        }
++        const double active_mean_k = (double) tot_kept / (double) tot_tok;
++        const double global_mean_k = (active_layers * active_mean_k + (40 - active_layers) * 8.0) / 40.0;
++        std::fprintf(stderr,
++            "[B2B_SUMMARY] active_layers=%d/40 | active_mean_k=%.4f | global_mean_k=%.4f | mean_drop_mass=%.4f (tok_layers=%lld)\n",
++            active_layers, active_mean_k, global_mean_k, tot_drop / (double) tot_tok, (long long) tot_tok);
++    }
++}
++
++static const qwen4_b2b_cfg & qwen4_get_b2b_cfg() {
++    static const qwen4_b2b_cfg cfg = []() {
++        qwen4_b2b_cfg c;
++        for (int i = 0; i < 64; ++i) c.layer_mask[i] = true;
++        if (const char * e = std::getenv("QWEN4_B2B_MODE")) {
++            if      (std::strcmp(e, "profile")   == 0) c.mode = B2B_PROFILE;
++            else if (std::strcmp(e, "min_p")     == 0) c.mode = B2B_MIN_P;
++            else if (std::strcmp(e, "abs_p")     == 0) c.mode = B2B_ABS_P;
++            else if (std::strcmp(e, "raw_p")     == 0) c.mode = B2B_RAW_P;
++            else if (std::strcmp(e, "raw_top_p") == 0) c.mode = B2B_RAW_TOP_P;
++            else if (std::strcmp(e, "top_p")     == 0) c.mode = B2B_TOP_P;
++            else if (std::strcmp(e, "static_k")  == 0) c.mode = B2B_STATIC_K;
++            else if (std::strcmp(e, "view_k")    == 0) c.mode = B2B_VIEW_K;
++        }
++        if (const char * e = std::getenv("QWEN4_B2B_ALPHA"))  c.alpha  = std::strtof(e, nullptr);
++        if (const char * e = std::getenv("QWEN4_B2B_MIN_K"))  c.min_k  = std::max(1, std::atoi(e));
++        if (const char * e = std::getenv("QWEN4_B2B_MAX_K"))  c.max_k  = std::max(1, std::atoi(e));
++        if (const char * e = std::getenv("QWEN4_B2B_RENORM")) c.renorm = std::atoi(e) != 0;
++        if (const char * e = std::getenv("QWEN4_B2B_PROFILE")) c.profile = std::atoi(e) != 0;
++        if (c.mode == B2B_PROFILE) c.profile = true;
++        if (const char * e = std::getenv("QWEN4_B2B_LAYERS")) {
++            // Supports "lo-hi", "gdn", "qsa", "gdn:lo-hi", "qsa:lo-hi"
++            bool only_gdn = false, only_qsa = false;
++            const char * rng = e;
++            if (std::strncmp(e, "gdn:", 4) == 0) { only_gdn = true; rng = e + 4; }
++            else if (std::strcmp(e, "gdn") == 0) { only_gdn = true; rng = nullptr; }
++            else if (std::strncmp(e, "qsa:", 4) == 0) { only_qsa = true; rng = e + 4; }
++            else if (std::strcmp(e, "qsa") == 0) { only_qsa = true; rng = nullptr; }
++            int lo = 0, hi = 39;
++            if (rng && std::strchr(rng, '-')) {
++                std::sscanf(rng, "%d-%d", &lo, &hi);
++            }
++            for (int il = 0; il < 64; ++il) {
++                bool ok = (il >= lo && il <= hi);
++                if (only_gdn && (il % 4 == 3)) ok = false;
++                if (only_qsa && (il % 4 != 3)) ok = false;
++                c.layer_mask[il] = ok;
++            }
++        }
++        if (c.mode != B2B_OFF) {
++            std::call_once(g_b2b_atexit_flag, []() { std::atexit(qwen4_b2b_dump_stats); });
++        }
++        return c;
++    }();
++    for (int il = 0; il < 64; ++il) {
++        g_b2b_lctx[il] = { il, &cfg };
++    }
++    return cfg;
++}
++
++static void qwen4_b2b_ids_impl(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a,     // selected_experts [k, n_tok] I32
++        const struct ggml_tensor * b,     // post-norm weights [1, k, n_tok] F32
++        const struct ggml_tensor * c_raw, // optional pre-norm weights [1, k, n_tok] F32
++        const qwen4_b2b_layer_ctx * lctx) {
++    const auto * cfg = lctx->cfg;
++    const int64_t k     = a->ne[0];
++    const int64_t n_tok = a->ne[1];
++    const int kk    = (int) (k < 64 ? k : 64);
++    const int k_min = std::min(cfg->min_k, kk);
++    const int k_max = std::min(cfg->max_k, kk);
++
++    int64_t kept_acc = 0;
++    double sum_raw8 = 0.0, sum_w0 = 0.0, sum_w7 = 0.0;
++    double sum_r7 = 0.0, sum_r6 = 0.0, sum_r5 = 0.0, drop_mass = 0.0;
++    int64_t lt10 = 0, lt20 = 0, lt30 = 0, lt40 = 0, lt50 = 0;
++
++    for (int64_t t = 0; t < n_tok; ++t) {
++        const int32_t * ids_in  = (const int32_t *) ((const char *) a->data   + t * a->nb[1]);
++        int32_t       * ids_out = (int32_t *)       ((char *)       dst->data + t * dst->nb[1]);
++        float w[64], wr[64];
++        int   ord[64];
++        float raw_sum = 0.0f;
++        for (int j = 0; j < kk; ++j) {
++            w[j]   = *(const float *) ((const char *) b->data + j * b->nb[1] + t * b->nb[2]);
++            wr[j]  = c_raw ? *(const float *) ((const char *) c_raw->data + j * c_raw->nb[1] + t * c_raw->nb[2]) : w[j];
++            raw_sum += wr[j];
++            ord[j] = j;
++        }
++        for (int i = 1; i < kk; ++i) {
++            const int   key = ord[i];
++            const float wk  = w[key];
++            int j = i - 1;
++            while (j >= 0 && w[ord[j]] < wk) {
++                ord[j + 1] = ord[j];
++                --j;
++            }
++            ord[j + 1] = key;
++        }
++        const float w0 = w[ord[0]];
++        if (cfg->profile && kk >= 8 && w0 > 1e-12f) {
++            sum_raw8 += raw_sum;
++            sum_w0   += w0;
++            sum_w7   += w[ord[7]];
++            sum_r7   += w[ord[7]] / w0;
++            sum_r6   += w[ord[6]] / w0;
++            sum_r5   += w[ord[5]] / w0;
++            for (int r = 0; r < kk; ++r) {
++                const float rat = w[ord[r]] / w0;
++                if (rat < 0.10f) ++lt10;
++                if (rat < 0.20f) ++lt20;
++                if (rat < 0.30f) ++lt30;
++                if (rat < 0.40f) ++lt40;
++                if (rat < 0.50f) ++lt50;
++            }
++        }
++        bool keep[64] = {};
++        int kept = 0;
++        float cum = 0.0f, cum_raw = 0.0f;
++        for (int r = 0; r < kk; ++r) {
++            bool take = false;
++            if (cfg->mode == B2B_PROFILE) {
++                take = true;
++            } else if (r < k_max) {
++                switch (cfg->mode) {
++                    case B2B_STATIC_K:  take = true; break;
++                    case B2B_MIN_P:     take = (r < k_min) || (w[ord[r]]  >= cfg->alpha * w0); break;
++                    case B2B_ABS_P:     take = (r < k_min) || (w[ord[r]]  >= cfg->alpha); break;
++                    case B2B_RAW_P:     take = (r < k_min) || (wr[ord[r]] >= cfg->alpha); break;
++                    case B2B_RAW_TOP_P: take = (r < k_min) || (cum_raw    <  cfg->alpha); break;
++                    case B2B_TOP_P:     take = (r < k_min) || (cum        <  cfg->alpha); break;
++                    default:            take = true; break;
++                }
++            }
++            if (take) {
++                keep[ord[r]] = true;
++                cum     += w[ord[r]];
++                cum_raw += wr[ord[r]];
++                ++kept;
++            } else {
++                drop_mass += w[ord[r]];
++            }
++        }
++        for (int j = 0; j < kk; ++j) {
++            ids_out[j] = keep[j] ? ids_in[j] : -1;
++        }
++        kept_acc += kept;
++    }
++
++    if (lctx->il >= 0 && lctx->il < 64) {
++        auto & s = g_b2b_stats[lctx->il];
++        std::lock_guard<std::mutex> lk(s.mu);
++        s.n_tok        += n_tok;
++        s.kept_sum     += kept_acc;
++        s.sum_raw8     += sum_raw8;
++        s.sum_w0       += sum_w0;
++        s.sum_w7       += sum_w7;
++        s.sum_ratio7   += sum_r7;
++        s.sum_ratio6   += sum_r6;
++        s.sum_ratio5   += sum_r5;
++        s.lt_r10       += lt10;
++        s.lt_r20       += lt20;
++        s.lt_r30       += lt30;
++        s.lt_r40       += lt40;
++        s.lt_r50       += lt50;
++        s.dropped_mass += drop_mass;
++    }
++}
++
++static void qwen4_b2b_ids_cb2(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a,
++        const struct ggml_tensor * b,
++        int ith, int nth, void * userdata) {
++    (void) nth;
++    if (ith != 0) return;
++    qwen4_b2b_ids_impl(dst, a, b, nullptr, static_cast<const qwen4_b2b_layer_ctx *>(userdata));
++}
++
++static void qwen4_b2b_ids_cb3(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a,
++        const struct ggml_tensor * b,
++        const struct ggml_tensor * c,
++        int ith, int nth, void * userdata) {
++    (void) nth;
++    if (ith != 0) return;
++    qwen4_b2b_ids_impl(dst, a, b, c, static_cast<const qwen4_b2b_layer_ctx *>(userdata));
++}
++
++static void qwen4_b2b_renorm_cb(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a,
++        const struct ggml_tensor * b,
++        int ith, int nth, void * userdata) {
++    (void) nth; (void) userdata;
++    if (ith != 0) return;
++    const int64_t k     = a->ne[1];
++    const int64_t n_tok = a->ne[2];
++    for (int64_t t = 0; t < n_tok; ++t) {
++        const int32_t * ids_in = (const int32_t *) ((const char *) b->data + t * b->nb[1]);
++        float sum = 0.0f;
++        for (int64_t j = 0; j < k; ++j) {
++            if (ids_in[j] >= 0) {
++                sum += *(const float *) ((const char *) a->data + j * a->nb[1] + t * a->nb[2]);
++            }
++        }
++        const float inv = sum > 1e-12f ? (1.0f / sum) : 0.0f;
++        for (int64_t j = 0; j < k; ++j) {
++            float * out = (float *) ((char *) dst->data + j * dst->nb[1] + t * dst->nb[2]);
++            if (ids_in[j] >= 0) {
++                *out = (*(const float *) ((const char *) a->data + j * a->nb[1] + t * a->nb[2])) * inv;
++            } else {
++                *out = 0.0f;
++            }
++        }
++    }
++}
++
+ // dedup helpers
+ 
+ static ggml_tensor * build_attn_inp_kq_mask(
+@@ -2540,6 +2857,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     }
+ 
+     ggml_tensor * weights = ggml_get_rows(ctx0, probs, selected_experts); // [1, n_expert_used, n_tokens]
++    ggml_tensor * weights_raw = weights;
+     cb(weights, "ffn_moe_weights", il);
+ 
+     if (arch == LLM_ARCH_GROVEMOE && n_expert != hparams.n_expert) {
+@@ -2586,6 +2904,38 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     //call early so that topk-moe can be used
+     ggml_build_forward_expand(gf, weights);
+ 
++    // Track B2b diagnostic probe
++    int64_t n_expert_used_eff = n_expert_used;
++    {
++        const auto & b2b = qwen4_get_b2b_cfg();
++        if (b2b.mode != B2B_OFF &&
++            il >= 0 && il < (int) hparams.n_layer() && il < 64 &&
++            b2b.layer_mask[il] && n_expert_used > 1 && !weight_before_ffn &&
++            moe_cache == nullptr && !cparams.moe_random_routing) {
++            if (b2b.mode == B2B_VIEW_K && b2b.max_k > 0 && b2b.max_k < n_expert_used) {
++                // Zero-copy view slice of descending topk_moe outputs: keeps exact top-8 weight scale (RENORM=0),
++                // ZERO custom ops, ZERO CPU/GPU sync overhead!
++                const int64_t k_sl = b2b.max_k;
++                selected_experts  = ggml_cont(ctx0, ggml_view_2d(ctx0, selected_experts, k_sl, n_tokens, selected_experts->nb[1], 0));
++                weights           = ggml_cont(ctx0, ggml_view_3d(ctx0, weights, 1, k_sl, n_tokens, weights->nb[1], weights->nb[2], 0));
++                n_expert_used_eff = k_sl;
++            } else {
++                const bool need_raw = b2b.profile || b2b.mode == B2B_RAW_P || b2b.mode == B2B_RAW_TOP_P;
++                if (need_raw) {
++                    selected_experts = ggml_map_custom3(ctx0, selected_experts, weights, weights_raw,
++                            qwen4_b2b_ids_cb3, 1, &g_b2b_lctx[il]);
++                } else {
++                    selected_experts = ggml_map_custom2(ctx0, selected_experts, weights,
++                            qwen4_b2b_ids_cb2, 1, &g_b2b_lctx[il]);
++                }
++                if (b2b.renorm && b2b.mode != B2B_PROFILE) {
++                    weights = ggml_map_custom2(ctx0, weights, selected_experts,
++                            qwen4_b2b_renorm_cb, 1, &g_b2b_lctx[il]);
++                }
++            }
++        }
++    }
++
+     // benchmark only: the expert GEMMs use random ids, the router above is not changed
+     if (cparams.moe_random_routing && n_expert == hparams.n_expert && n_expert_used <= hparams.n_expert_used_max() && n_tokens <= ubatch.n_tokens) {
+         // fused top-k kernels write the router ids together with the weights, so keep the ids alive until here
+@@ -2811,7 +3161,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     // Use per-layer n_expert_used to bound the graph even during warmup (avoids
+     // the large-add-nodes issue for uniform arches; for Puzzle the per-layer
+     // value is correct). ref: https://github.com/ggml-org/llama.cpp/pull/14753
+-    const uint32_t n_expert_used_il = hparams.n_expert_used(il);
++    const uint32_t n_expert_used_il = std::min<uint32_t>(hparams.n_expert_used(il), (uint32_t) n_expert_used_eff);
+     for (uint32_t i = 0; i < n_expert_used_il; ++i) {
+         cur_experts[i] = ggml_view_2d(ctx0, experts, n_embd, n_tokens, experts->nb[2], i*experts->nb[1]);
+ 

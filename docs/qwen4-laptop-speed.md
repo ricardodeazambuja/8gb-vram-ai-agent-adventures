@@ -780,7 +780,25 @@ Tested three C++ ideas from [prompt-imprinting-vs-caching.md §7.2](prompt-impri
 | Static `k = 6` | `6.00` | `34.10` | `+17.0%` | `1.112` | `0.271` | `85.7%` |
 | Static `k = 5` | `5.00` | `37.18` | `+27.6%` | `1.234` | `0.468` | `81.0%` |
 
-  - **Verdict:** DDR4 speed scaling is steep (`+17.0%` at `k=6`, `+27.6%` at `k=5`), but Qwen4's tightly balanced 256-expert router suffers a steep quality cliff even when dropping a single expert (`+4.3%` PPL / `0.132` KLD at `k=7`, `+11.2%` at `k=6`). Worse, at matched `mean_k ≈ 6.0`, **Static `k=6` beats Dynamic `top_p=0.80` on both speed and KL**. Do not ship training-free trunk expert pruning on Qwen4.
+  - **Verdict (initial `RENORM=1` sweep):** Renormalizing surviving weights back to `1.0` caused a steep quality cliff (`+4.3%` PPL at `k=7`, `+11.2%` at `k=6`), and `ggml_map_custom2` imposed a `~1.5–2.0 ms/tok` fixed scheduler tax (`k=8→7` gained only `+4.5%` vs `+12.0%` for `k=7→6`).
+
+- **B2b — Follow-up root-cause discovery (`RENORM=0` + zero-overhead `view_k` slice, 2026-12-17, MAJOR FINDING):**
+  - Auditing B2 uncovered **two crucial hidden factors** (archived probe [`trackB2b-probe-f754e88ba.patch`](../bench/qwen4-speed/raw/trackB2b-probe-f754e88ba.patch), 40-layer router profile [`trackB2b-router-profile-20261217.txt`](../bench/qwen4-speed/raw/trackB2b-router-profile-20261217.txt), 20-point ablation matrix [`trackB2b-ablations-20261217.txt`](../bench/qwen4-speed/raw/trackB2b-ablations-20261217.txt), and zero-overhead speed sweep on `qwen4oblit-fast` [`trackB2b-viewk-speed-20261217.txt`](../bench/qwen4-speed/raw/trackB2b-viewk-speed-20261217.txt)):
+    1. **40-layer router profile:** Layers `0–24` are remarkably flat (`w0 ≈ 0.19–0.22`, `w7 ≈ 0.089–0.094`, `w7/w0 ≈ 0.45–0.51`), while layers `25–39` are much spikier (`w0 = 0.26–0.31`, `w7 = 0.068–0.076`, `w7/w0 = 0.28–0.35`; pre-norm `sum(top_8)` over 256 experts is `0.08–0.16` everywhere).
+    2. **Do NOT renormalize kept weights (`RENORM=0`):** Renormalizing surviving experts (`w_j / sum_kept`) inflates routed output relative to Qwen4's unscaled shared expert (`ffn_shexp`) and 4-stream Hyper-Connection residual (`res_hc`), multiplying PPL degradation by **`2.4×`–`10×`** (`k=7`: `1.0534 → 1.0082`, **`6.5×`** lower; `k=6`: `1.1142 → 1.0479`, **`2.4×`** lower; `top_p=0.85`: `1.0937 → 1.0091`, **`10×`** lower; `min_p=0.30`: `1.2884 → 1.0286`, **`10×`** lower!). Note that stock `--override-kv qwen4exp.expert_used_count=int:7` normalizes over top-7 (`RENORM=1` = `+5.3%` PPL), whereas normalizing over top-8 and dropping the 8th expert without renormalizing drops PPL to **`+0.82%`** (`+0.41%` above the `1.0041` FP noise floor!).
+    3. **Zero-overhead `view_k` slice (eliminates `ggml_map_custom2` tax):** Because CUDA `topk-moe.cu` already outputs top-8 experts in strictly descending order via iterative argmax, taking a 2-line `ggml_cont(ggml_view_*)` slice of `[0..k-1]` right after `topk_moe` matches `statk_ren0` KL to 6 decimal places with **zero custom CPU ops** — unlocking **`+11.5%` decode (`29.70 → 33.10 tok/s`) and `+16.7%` `pp64` (`114.9 → 134.1 tok/s`)** directly on top of `UD-IQ4_XS-fast` at `k = 7`!
+
+| B2b Config (4×2048 KL vs `base.kld`, speed on `qwen4oblit-fast`, no MTP) | `glob_k` | `PPL` ratio | `Mean KLD` | `Same top p` | `tg256` (tok/s) | `pp64` (tok/s) |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline (`k = 8`, FP noise floor `profile`) | `8.00` | `1.0041` | `0.0436` | `93.92%` | `29.70` (`—`) | `114.9` (`—`) |
+| `statk7_ren1` (naive renorm / `--override-kv k=7`) | `7.00` | `1.0534` | `0.1457` | `88.69%` | *(custom op)* | — |
+| **`view_k7_all`** (`k = 7`, **`RENORM=0`**, 0-overhead view) | **`7.00`** | **`1.0082`** | **`0.1111`** | **`90.37%`** | **`33.10 (+11.5%)`** | **`134.1 (+16.7%)`** |
+| **`view_k7_L2_38`** (`k = 7` on `blk.2..38`, **`RENORM=0`**) | **`7.08`** | **`1.0062`** | `0.1139` | **`90.40%`** | **`32.64 (+9.9%)`** | **`130.0 (+13.1%)`** |
+| `topp85_mk5_ren0` (`top_p=0.85, min_k=5`, **`RENORM=0`**) | `6.71` | `1.0091` | `0.1448` | `89.00%` | `32.58 (+9.7%)` | `126.9 (+10.4%)` |
+| `statk6_ren1` (naive renorm) | `6.00` | `1.1142` | `0.3063` | `84.31%` | *(custom op)* | — |
+| **`view_k6_all`** (`k = 6`, **`RENORM=0`**, 0-overhead view) | **`6.00`** | **`1.0479`** | `0.2099` | `87.73%` | **`35.12 (+18.3%)`** | **`146.3 (+27.3%)`** |
+
+  - **Verdict:** While `k = 7` (`RENORM=0`) still has `Mean KLD 0.111` (not strictly lossless like Track A's `0.044`), its **`+0.82%` PPL (`+0.62%` on `blk.2..38`)** for **`+11.5%` decode / `+16.7%` `pp64` stacked on top of `UD-IQ4_XS-fast`** is an extraordinarily strong opt-in speed/quality lever (`6.5×` cleaner than stock `--override-kv expert_used_count=7`, and smaller KLD than `UD-IQ3_XXS`'s `0.182` or abliteration's `0.191`). Kept unshipped in `../llama.cpp-qwen4-laptop` pending user sign-off on opt-in `QWEN4_MOE_VIEW_K=7`.
 
 - **B1a — `blk.40` MTP `k = 4` only (`QWEN4_MTP_TOP_K=4`, lossless but negligible on GPU):**
   - 100% bit-exact greedy parity and identical MTP acceptance (`94.6%` code, `70.5%` prose), but since `blk.40` already lives in GPU VRAM (`16.5 → 8.25 MiB`), measured decode gain was only **`+0.9%`** (`30.49 → 30.79` / `27.26 → 27.49 tok/s`). Not worth maintaining a fork patch (would only matter if `blk.40` were forced onto CPU).
