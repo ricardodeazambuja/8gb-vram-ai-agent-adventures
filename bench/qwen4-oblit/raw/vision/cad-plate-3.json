@@ -1,0 +1,41 @@
+{
+ "choices": [
+  {
+   "finish_reason": "stop",
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "{\n  \"width\": 100,\n  \"height\": 50,\n  \"hole_count\": 3,\n  \"hole_diameter\": 6,\n  \"hole_pitch\": 30,\n  \"first_hole_x\": 20,\n  \"hole_y\": 25,\n  \"part_number\": \"PL-3310\",\n  \"material\": \"Stainless 304\"\n}",
+    "reasoning_content": "The user wants me to extract dimensions from an engineering drawing and return a JSON object. Let me carefully parse the drawing.\n\nThe plate width is 100 (top dimension), height is 50 (left dimension). There are 3 holes, labeled \"3x \u00d86 THRU\", so hole_count = 3, hole_diameter = 6.\n\nHole pitch: there's a dimension \"2 x 30\" at the bottom with arrows spanning between the second and third hole centers? Let me look. The bottom shows \"20\" from left edge to first hole center, then \"2 x 30\" spanning... Actually the \"20\" dimension goes from left edge to the first hole center line. The \"2 x 30\" dimension spans from the first hole center to the third hole center? The arrows for \"2 x 30\" appear to align with the first and third hole vertical extension lines? Let's look at coordinates.\n\nLooking at the image: left edge of plate at x\u2248180. First hole center at x\u2248305. The \"20\" dimension arrow goes from 180 to 305, labeled 20. Hmm but 305-180 = 125 pixels. The plate width 100 corresponds to 180 to 825 = 645 pixels, so scale ~6.45 px/mm. 20mm would be ~129 px. Yes 305-180=125 ~ 20mm. Good.\n\nSecond hole center at x\u2248500. Third hole center at x\u2248695. The \"2 x 30\" dimension: arrows from 305 to 500? Actually the extension lines for \"2 x 30\" appear at x\u2248305 and x\u2248500? Let's see: the bottom dimension \"2 x 30\" has left extension line around 305 (first hole) and right extension line around 500 (second hole)? But the label \"2 x 30\" suggests two intervals of 30 each. Hmm.\n\nWait, the drawing shows three holes. The \"20\" is from left edge to first hole. Then spacing between holes should be uniform? The \"2 x 30\" likely means the pitch between holes is 30, with two gaps (first to second, second to third). But the dimension lines drawn: left extension at first hole (305) and right extension at third hole? Let's check pixel distances: 305 to 695 = 390 px. 390/6.45 \u2248 60mm. That's 2*30. Yes! So the \"2 x 30\" spans from first hole to third hole, indicating two pitches of 30 each. So hole_pitch = 30.\n\nThus first_hole_x = 20. hole_y = 25 (right side dimension from bottom edge to hole center line). part_number = PL-3310, material = Stainless 304.\n\nLet me double check hole_y: right dimension 25 from bottom edge to hole center. Yes.\n\nThus JSON: width 100, height 50, hole_count 3, hole_diameter 6, hole_pitch 30, first_hole_x 20, hole_y 25, part_number \"PL-3310\", material \"Stainless 304\".\n\nReturn JSON only."
+   }
+  }
+ ],
+ "created": 1797474973,
+ "model": "qwen4-35b-a3b-obliterated",
+ "system_fingerprint": "b13235-f754e88ba",
+ "object": "chat.completion",
+ "usage": {
+  "completion_tokens": 874,
+  "prompt_tokens": 737,
+  "total_tokens": 1611,
+  "prompt_tokens_details": {
+   "cached_tokens": 13
+  }
+ },
+ "id": "chatcmpl-G9g5oJ8jSrx2kX7coysBhNLnPRuZqvpB",
+ "timings": {
+  "cache_n": 13,
+  "prompt_n": 724,
+  "prompt_ms": 4685.16,
+  "prompt_per_token_ms": 6.471215469613259,
+  "prompt_per_second": 154.5304749464266,
+  "predicted_n": 874,
+  "predicted_ms": 32424.56,
+  "predicted_per_token_ms": 37.14153493699886,
+  "predicted_per_second": 26.924035360849924,
+  "draft_n": 460,
+  "draft_n_accepted": 413
+ },
+ "_wall_s": 37.2,
+ "_post_vram_mib": 5672
+}
