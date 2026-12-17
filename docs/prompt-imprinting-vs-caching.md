@@ -52,7 +52,7 @@ On this laptop with [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) and
 Internalizing a system prompt into weights is a well-studied technique called **context distillation** (or
 *prompt injection / parameterization* and *prompt baking*). Early work by Askell et al. [[5]](#references),
 Choi et al. [[6]](#references), and Snell et al. [[7]](#references) — and newer methods including **Prompt
-Baking** (Bhargava et al., 2024 [[8]](#references)), **Generative Context Distillation** (Shin et al.,
+Baking** (Bhargava et al., 2024 [[8]](#references)), **Generative Prompt Internalization** (Shin et al.,
 2024 [[9]](#references)), and **On-Policy Context Distillation (OPCD)** (Ye et al., 2026 [[10]](#references))
 — all share the same core requirement:
 
@@ -503,6 +503,124 @@ Three technical details matter before reaching for any of these:
 
 ---
 
+## 6. Scaling VRAM & Qwen4-specific "surgeries" for turning a model into a book/vault expert
+
+Suppose you move from an 8 GB laptop to a system with **16 GB, 24 GB, or 32+ GB of VRAM** — or want to
+"do surgery" directly on Qwen4 so it becomes a deep expert over a book or multi-book vault without losing
+encode/decode speed. Here is how Qwen4's exact architecture behaves with more VRAM, and what each possible
+surgery actually buys you.
+
+### 6.1 What more VRAM buys on Qwen4 (and what it does *not* fix)
+
+Qwen4-35B-A3B (`UD-IQ4_XS`) breaks down into five distinct memory pools:
+
+- **Dense layers + `blk.40` MTP head:** `~2.5 GiB` (always on GPU)
+- **Compute buffer (`-ub 4096`):** `~1.5–2.0 GiB`
+- **All 40 MoE expert layers (`40 × 0.41 GiB`):** `~16.4 GiB` *(lives in DDR4 RAM on 8 GB VRAM)*
+- **KV + sparse-indexer cache (`q8_0`):** `~13.3 KiB/token` → **`~0.85 GiB` at 64K, `~1.7 GiB` at 128K,
+  `~3.4 GiB` at 256K, `~6.8 GiB` at 512K** (+ `63 MiB` fixed Gated DeltaNet state)
+- **Shard 2 n-gram table (`per_layer_token_embd`):** `11.5 GiB` *(stays on NVMe/RAM via `--lazy-mode auto`)*
+
+Because 30 of Qwen4's 40 layers are **$O(1)$ Gated DeltaNet** [[4]](#references) and its 10 full-attention
+layers run **sparse attention** (selecting only the top `2,048` tokens via a compact indexer, akin to native
+sparse attention [[42]](#references)), decode speed stays remarkably flat as context grows — on our 8 GB
+laptop we measured **33.7 tok/s at 16K, 35.4 tok/s at 32K, and 35.3 tok/s at 48K**
+([qwen4-35b-a3b.md](models/qwen4-35b-a3b.md)). Only the small $O(L)$ indexer scan, cold prefill time, and
+slot `.bin` snapshot size grow with context length.
+
+| GPU VRAM | What fits on GPU (`qwen4` `UD-IQ4_XS`) | Practical effect |
+|---|---|---|
+| **8 GB** *(this laptop)* | Dense + MTP + 64K–128K KV; all 40 expert layers in DDR4 RAM | ~33–35 tok/s decode; comfortably pins **35K–80K** tokens |
+| **16 GB** | Dense + MTP + either **~15–20 expert layers on GPU** *or* **256K–512K KV** | ~1.5×–2× faster decode (fewer RAM reads), or several full books pinned in KV |
+| **24 GB** *(e.g., RTX 3090 / 4090)* | **All 40 expert layers (`16.4 GiB`)** + dense + MTP + **64K–128K KV** — 100% on GPU | Exits DDR4 bandwidth wall (~37 GB/s → ~900+ GB/s VRAM): **4×–7× faster decode & prefill** |
+| **32 GB+** *(e.g., RTX 5090 / unified RAM)* | **100% of model + 256K–512K+ KV on GPU** | Full GPU speed **plus** half a million tokens of pinned KV cache |
+
+**The critical catch:** More VRAM fixes **capacity and speed**, *not* **attention dilution**. Even on a
+48 GB GPU decoding 500K pinned tokens at 150+ tok/s, each of Qwen4's 10 sparse-attention layers still
+attends to at most **2,048 tokens** at a time, and its 30 DeltaNet layers still compress history into the
+same fixed 63 MiB state. If the internal indexer misses a subtle passage buried across four raw books, extra
+VRAM alone does not rescue recall.
+
+### 6.2 Four "surgeries" on Qwen4 — from a zero-training flag to full weight training
+
+LoRA is **not** the only option — and plain LoRA over raw book chapters doesn't even work well on its own.
+Four concrete paths exist on Qwen4:
+
+#### 1. Zero-training runtime surgery — widen Qwen4's sparse-attention funnel (`--override-kv`)
+
+In our `llama.cpp` build (`src/models/qwen4exp.cpp`) and Qwen4 GGUF header, Qwen4's sparse-attention cap is
+a runtime-overridable metadata key: `qwen4exp.attention.indexer.top_k = 2048` (`4` indexer heads × `128`
+dim, block compress ratio `qwen4exp.attention.compress_ratios = 4` on the 10 attention layers). Any multiple
+of `4` can be passed at launch with **zero training and zero weight edits**:
+
+```bash
+# Double or quadruple the per-layer sparse attention budget (requires extra compute-buffer VRAM):
+EXTRA_ARGS="--override-kv qwen4exp.attention.indexer.top_k=int:4096" scripts/llm qwen4
+EXTRA_ARGS="--override-kv qwen4exp.attention.indexer.top_k=int:8192" scripts/llm qwen4
+```
+
+- **What it helps:** Widens how many past tokens each of the 10 sparse-attention layers can pull in at once,
+  directly reducing indexer misses when multiple passages compete for attention in a large pinned vault.
+- **Limits:** Qwen4 was trained at `top_k = 2048`, so pushing too high (e.g., `32768+`) can flatten softmax
+  attention sharpness and grow compute-buffer VRAM — always benchmark `4096` / `8192` on held-out QA/needle
+  probes rather than assuming bigger is monotonically better. It also leaves the 30 DeltaNet layers' fixed
+  63 MiB recurrent state unchanged and does not store knowledge permanently in weights.
+
+#### 2. Why Qwen4's Shard-2 n-gram table (`--ple`) is *not* a shortcut for injecting books
+
+Qwen4 carries an unusual **20.5B-parameter n-gram lookup table** at layer 2 (`qwen4exp.ple.layers = [1]`,
+`ngram_size = 3`, `heads_per_ngram = 8` → `16` prime-sized hash tables × ~10M rows × 128 dims, stored in the
+11.5 GiB Shard-2 file and swappable at runtime via `--ple custom.gguf`). It is tempting to treat Shard 2 as
+a disk-backed knowledge base you can inject a book into without touching VRAM.
+
+- **Why that doesn't work cleanly:** Shard 2 is a **hashed token n-gram embedding table** injected at layer 2
+  — not a semantic fact database. Updating specific rows meaningfully still requires backpropagating gradients
+  from layer 40 all the way down to layer 2 through unquantized weights (just as heavy as LoRA), and n-gram
+  table entries encode local lexical/entity priors rather than multi-hop conceptual reasoning.
+
+#### 3. Weight-editing surgeries (when you truly require offline, zero-context recall)
+
+If the model must answer from memory with an empty prompt and no search tool:
+
+- **Closed-form fact editing (AlphaEdit / MEMIT [[33]](#references)[[34]](#references)) on Qwen4's MoE:**
+  For discrete `(entity, relation, value)` facts (tens to a few thousand exact triples), nullspace-constrained
+  closed-form editing skips the gradient training loop altogether. Because Qwen4 is a 256-expert MoE rather
+  than a dense MLP, edits have to target the always-active **shared expert** (`ffn_down_shexp` across mid
+  layers) on unquantized BF16 weights (then re-quantize, or serve as an unmerged FP32 `--lora` adapter). It
+  remains limited on multi-hop *RippleEdits* implications [[35]](#references).
+- **Synthetic-QA rewriting + high-rank LoRA / DoRA (the only proven weight path for whole-book mastery):**
+  Allen-Zhu & Li (ICML 2024 [[39]](#references)) proved a foundational trap in *Physics of Language Models
+  (Part 3.1)*: training an LLM on raw document text makes it memorize verbatim strings while scoring **~0% on
+  factual QA extraction** unless the text is heavily augmented with diverse paraphrases, entity rewrites, and
+  synthetic Q&A/exercises. Actually baking a book into Qwen4's weights therefore requires:
+  1. Expanding the book into thousands of diverse synthetic Q&A pairs, explanations, worked examples, and
+     contrastive multi-hop prompts;
+  2. Training a high-rank **LoRA** [[12]](#references) or **DoRA** (weight-decomposed LoRA, Liu et al.,
+     ICML 2024 [[40]](#references)) — or continual pretraining — on a **24–80 GB GPU**;
+  3. Accepting some base-model KL shift (and potential dip in stock `blk.40` MTP speculative acceptance).
+- **Future low-VRAM weight path:** **Ladder Side-Tuning (LST)** [[23]](#references) with confidence-gated
+  residual injection ([§4.2](#42-gated-frozen-backbone-sidecars--residual-buses-side-tuning-lst-and-neural-pcie))
+  avoids backpropagating through the 40-layer backbone and isolates collateral KL, but lacks native
+  `llama.cpp` runtime support today.
+
+#### 4. The "surgery" that beats weight editing for books & vaults today: externalize the indexer
+
+Look at what Qwen4's internal sparse-attention indexer actually is: **a tiny, fixed-budget (2,048-token)
+neural retriever built inside the transformer.** Rather than mutating 35B weights to fight that 2,048-token
+funnel (or burning GPU hours on synthetic-QA LoRA that goes stale whenever you edit a note):
+
+1. **Pin a dense distilled Handbook + Vault Map (~15K–40K tokens) in KV cache** via
+   [§3.1](#31-pinning-a-book-or-knowledge-vault-in-qwen4s-kv-cache-at-startup) (optionally testing
+   `qwen4exp.attention.indexer.top_k=4096` if you have spare VRAM). At 15K–40K tokens, Qwen4's 10 sparse
+   layers easily cover the entire conceptual map without dilution.
+2. **Pair it with an external RAG retriever** (Lewis et al., NeurIPS 2020 [[41]](#references)) — local `rg` +
+   BM25 + `EmbeddingGemma 2` ([`examples/search.py`](../examples/search.py)) — acting as an unlimited-capacity
+   external indexer over the raw chapters/notes. It pulls only the exact 2K–6K verbatim source tokens right to
+   the **end of the prompt** where attention is sharpest, bypassing *Lost in the Middle* [[38]](#references)
+   and delivering 100% citation fidelity, instant updates, and zero training overhead.
+
+---
+
 ## References
 
 1. Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao
@@ -528,8 +646,8 @@ Three technical details matter before reaching for any of these:
    [arXiv:2209.15189](https://arxiv.org/abs/2209.15189).
 8. Aman Bhargava, Cameron Witkowski, Alexander Detkov, Matt Thomson. *Prompt Baking*. 2024.
    [arXiv:2409.13697](https://arxiv.org/abs/2409.13697).
-9. Haebin Shin, Lei Ji, Yeyun Gong, Sungdong Kim, Eunbi Choi, Minjoon Seo. *Generative Context
-   Distillation* (GenPI). NAACL 2025. [arXiv:2411.15927](https://arxiv.org/abs/2411.15927).
+9. Haebin Shin, Lei Ji, Yeyun Gong, Sungdong Kim, Eunbi Choi, Minjoon Seo. *Generative Prompt
+   Internalization* (GenPI). NAACL 2025. [arXiv:2411.15927](https://arxiv.org/abs/2411.15927).
 10. Tianzhu Ye, Li Dong, Xun Wu, Shaohan Huang, Furu Wei. *On-Policy Context Distillation for Language
     Models* (OPCD). 2026. [arXiv:2602.12275](https://arxiv.org/abs/2602.12275).
 11. Xun Wang, Ruishuo Chen, Zhuoran Li, Yu Chen, Longbo Huang. *When Context Returns: Toward Robust
@@ -583,8 +701,8 @@ Three technical details matter before reaching for any of these:
 28. Gabriel Ilharco, Marco Tulio Ribeiro, Mitchell Wortsman, Suchin Gururangan, Ludwig Schmidt, Hannaneh
     Hajishirzi, Ali Farhadi. *Editing Models with Task Arithmetic*. ICLR 2023.
     [arXiv:2212.04089](https://arxiv.org/abs/2212.04089).
-29. Nathaniel Li, Dan Hendrycks, et al. *The WMDP Benchmark: Measuring and Reducing Malicious Use With
-    Unlearning* (RMU). ICML 2024. [arXiv:2403.03218](https://arxiv.org/abs/2403.03218).
+29. Nathaniel Li, Alexander Pan, Anjali Gopal, et al. *The WMDP Benchmark: Measuring and Reducing Malicious
+    Use With Unlearning* (RMU). ICML 2024. [arXiv:2403.03218](https://arxiv.org/abs/2403.03218).
 30. Aengus Lynch, Phillip Guo, Aidan Ewart, Stephen Casper, Dylan Hadfield-Menell. *Eight Methods to Evaluate
     Robust Unlearning in LLMs*. 2024. [arXiv:2402.16835](https://arxiv.org/abs/2402.16835).
 31. Jakub Łucki, Boyi Wei, Yangsibo Huang, Peter Henderson, Florian Tramèr, Javier Rando. *An Adversarial
@@ -607,3 +725,15 @@ Three technical details matter before reaching for any of these:
 38. Nelson F. Liu, Kevin Lin, John Hewitt, Ashwin Paranjape, Michele Bevilacqua, Fabio Petroni, Percy Liang.
     *Lost in the Middle: How Language Models Use Long Contexts*. TACL 2024.
     [arXiv:2307.03172](https://arxiv.org/abs/2307.03172).
+39. Zeyuan Allen-Zhu, Yuanzhi Li. *Physics of Language Models: Part 3.1, Knowledge Storage and Extraction*.
+    ICML 2024. [arXiv:2309.14316](https://arxiv.org/abs/2309.14316).
+40. Shih-Yang Liu, Chien-Yi Wang, Hongxu Yin, Pavlo Molchanov, Yu-Chiang Frank Wang, Kwang-Ting Cheng,
+    Min-Hung Chen. *DoRA: Weight-Decomposed Low-Rank Adaptation*. ICML 2024.
+    [arXiv:2402.09353](https://arxiv.org/abs/2402.09353).
+41. Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir Karpukhin, Naman Goyal, Heinrich
+    Küttler, Mike Lewis, Wen-tau Yih, Tim Rocktäschel, Sebastian Riedel, Douwe Kiela. *Retrieval-Augmented
+    Generation for Knowledge-Intensive NLP Tasks* (RAG). NeurIPS 2020.
+    [arXiv:2005.11401](https://arxiv.org/abs/2005.11401).
+42. Jingyang Yuan, Huazuo Gao, Damai Dai, Junyu Luo, Liang Zhao, Zhengyan Zhang, Zhenda Xie, Y. X. Wei, Lean
+    Wang, Zhiping Xiao, et al. *Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse
+    Attention* (NSA). ACL 2025. [arXiv:2502.11089](https://arxiv.org/abs/2502.11089).
