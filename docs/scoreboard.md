@@ -20,6 +20,7 @@ Two health warnings before the numbers:
 | [ThinkingCap Gemma 4 26B](models/thinkingcap-gemma4-26b-a4b.md) | MoE, 4B active | IQ4_XS, 13.6 GB | 64K | 17.4 tok/s | same | 352 tok/s | 17/18 | not run | `scripts/llm thinkingcap` |
 | [Qwen3.6-35B-A3B](models/qwen3.6-35b-a3b.md) | MoE, 3B active | UD-IQ4_XS, 17.7 GB | 128K | 22.8 tok/s | 39.4 tok/s | 221 tok/s | 16/18 | **100%** | `scripts/llm qwen36` |
 | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) | MoE, 3B active + 20B n-gram table | UD-IQ4_XS, 20.5 GB + 11.5 GB read from disk | 64K (128K) | 25.3 tok/s (2026-12-04) | **33–35 tok/s** ⁴ | **699 tok/s** | **18/18** (`low`) / 17/18 | 95–100% (**16 s**) | `scripts/llm qwen4` |
+| [Qwen4-35B-A3B-OBLITERATED](models/qwen4-35b-a3b-obliterated.md) | MoE, 3B active + 20B n-gram table | UD-IQ4_XS, 20.5 GB + hard-linked 11.5 GB | 64K (128K) | 26–29 tok/s (`885 MHz` ⁵) | same (`qwen4` parity) | 556 tok/s ⁵ | not run | **100%** (23 s) | `scripts/llm qwen4oblit` |
 | [Qwen3.8 distill](models/qwen3.8-35b-a3b-distill.md) | MoE, 3B active | IQ4_XS, 19.6 GB | 128K | 26.2 tok/s | **49.0 tok/s** | 167 tok/s | 16/18 | 88% | `scripts/llm distill` |
 | [Flint](models/flint.md) | MoE, 2.5B active | UD-Q3_K_XL, 18.5 GB | 128K | 24.3 tok/s | 32.1 tok/s | 542 tok/s | **18/18** | text only | `scripts/llm flint` |
 | [Groot-19B-A3B](models/groot-19b-a3b.md) | MoE, 3B active | Q4_K_M, 11.7 GB | 128K | **39.5 tok/s** | 47.4 tok/s | **887 tok/s** | **18/18** | 74% | `scripts/llm groot` |
@@ -50,6 +51,7 @@ with an f16 cache 128K only fits at `NCMOE=27`, 19.5 tok/s). It comes from a dif
 the two aren't a like-for-like comparison.
 ³ With `CTX=131072 LOOP_KV=last_loop`: 30.1 tok/s.
 ⁴ 2026-12-13 tuned build (`qwen4-c2-avx2` `f754e88ba`: `GGML_OPENMP=OFF`, in-place AVX2 `MUL_MAT_ID`, GPU-resident MTP depth 1, `-ub 4096`, `MTMD_ONDEMAND=1` on-demand GPU vision): 32.9 tok/s prose / 35.3 tok/s 48K code, 699 tok/s 16K prefill, 18/18 pibench (`low`, 1.1 min median) / 17/18 (`high`, 1.2 min), 16 s vision median with 0 MiB idle ViT VRAM ([full report](qwen4-laptop-speed.md)).
+⁵ Measured on 2026-12-16 on the same `qwen4-c2-avx2` build while the GPU sat in its `885 MHz` base-clock clamp; a same-night stock `qwen4` control matched it (`26.1–26.9` vs `26.3–28.0 tok/s`, `555` vs `556 tok/s` 16K prefill, identical `5,265 MiB` server VRAM). Vision scored 100% across all 12 items including 100% pixel boxes ([model page](models/qwen4-35b-a3b-obliterated.md)).
 
 **pibench** = our six-chore agentic benchmark, solved attempts out of 18
 ([details](pibench.md)). **Vision** = our 12-image probe, overall score

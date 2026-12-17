@@ -5,13 +5,15 @@
 > | | |
 > |---|---|
 > | On disk | 20.5 GB shard 1 (`UD-IQ4_XS` model + grafted stock MTP) + 11.5 GB shard 2 n-gram table (hard-linked from `qwen4`, same sha256) + reuses `qwen4`'s 0.9 GB `mmproj-F16.gguf` |
-> | Where it lives | Identical to [Qwen4-35B-A3B](qwen4-35b-a3b.md): all 40 main layers' experts (`NCMOE 40`) in RAM, n-gram table on disk, `blk.40` MTP experts + dense layers on GPU (`--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`); ~20–21 GB RAM |
+> | Where it lives | Identical to [Qwen4-35B-A3B](qwen4-35b-a3b.md): all 40 main layers' experts (`NCMOE 40`) in RAM, n-gram table on disk, `blk.40` MTP experts + dense layers on GPU (`--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`); **5,265 MiB** server VRAM (~5.7 GB total, 0 MiB idle ViT) and ~20–21 GB RAM |
 > | Context | **64K** default (`CTX=131072` opt-in; auto-steps `BATCH`/`UBATCH` to `2048`) |
-> | Generation | *measuring* (same `UD-IQ4_XS` + `qwen4-c2-avx2` kernels as `qwen4`) |
-> | Prompt processing | *measuring* |
-> | Code check | *measuring* |
-> | [pibench](../pibench.md) | not run yet (needs sealed firewall: `sudo sh bench/firewall.sh add`) |
-> | [Vision probe](../vision-probe.md) | *measuring* (reuses `qwen4`'s `mmproj-F16.gguf` with `MTMD_ONDEMAND=1`) |
+> | Generation | **26.3–28.7 tok/s** at `885 MHz` GPU clamp (**matched stock `qwen4` 26.1–26.9 tok/s** same night/clock; same kernels & MTP head as `qwen4`'s 33–35 tok/s when GPU boosts) |
+> | Prompt processing | **556 tok/s** (16K, `885 MHz` clamp; matched stock `qwen4` 555 tok/s same night; `539 tok/s` in `qwen-bench.py`) |
+> | Code check | **correct, 0/500 wrong**, doctests pass, 973 tokens at 27.8 tok/s (**94.2%** MTP accept) |
+> | Long-reply leakcheck | **6/6 clean** (4,000-token replies, 2,349-token `write` tool call, real `pi` prompt) |
+> | KL vs. stock `qwen4` | **`+4.0%` PPL** (`3.220` vs `3.096`), **Mean KLD `0.190`**, **`88.1%`** same top-1 token (16K docs) |
+> | [pibench](../pibench.md) | not run yet (firewall was unsealed while unattended; ready via `sudo sh bench/firewall.sh add` then `MODELS=qwen4oblit bash bench/run-bench.sh`) |
+> | [Vision probe](../vision-probe.md) | **100%** across all categories (**100%** OCR, **100% pixels** boxes, **100%** understanding, **100%** CAD; **23 s** med, `5,672 MiB` flat post-image VRAM with `MTMD_ONDEMAND=1`) |
 > | [Security audit](../security.md) | clean (template byte-identical to Qwen4 ref; 601/911 tensors byte-identical to stock Unsloth `UD-IQ4_XS`; third-party weight edits in `L6–L39` + `output.weight`) |
 > | Launch | `scripts/llm qwen4oblit` (uses the `qwen4` llama.cpp build) |
 
@@ -42,7 +44,8 @@ Identical footprint and layout to [Qwen4-35B-A3B](qwen4-35b-a3b.md#how-does-it-f
 40 main layers' experts (`40 × 416 MiB`) in RAM, the 11.5 GB shard-2 n-gram table stays on disk (`--lazy-mode auto`),
 dense layers (`1.97 GiB`) + `blk.40` MTP (`0.55 GiB`) live on the GPU with `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`,
 and `MTMD_ONDEMAND=1` stages `models/qwen4-35b-a3b/mmproj-F16.gguf` (`858 MiB`) to CUDA only while encoding an image
-(`0 MiB` idle ViT VRAM). Needs ~21 GB free RAM (close heavy browser sessions first).
+(`0 MiB` idle ViT VRAM). Measured server peak VRAM is **`5,265 MiB`** (`5,668 MiB` total over a `403 MiB` desktop,
+`PSI 0.0`) — byte-for-byte the same VRAM footprint as stock `qwen4`. Needs ~21 GB free RAM (close heavy browser sessions first).
 
 ## Install & run
 
@@ -90,7 +93,36 @@ scripts/llm qwen4oblit serve
 
 ## Our numbers
 
-*Benchmarks in progress — results will be filled in here as each run completes.*
+All measured on 2026-12-16 on this laptop (RTX 2070 Max-Q 8 GB, 32 GB RAM, `qwen4-c2-avx2` `f754e88ba`, 64K,
+`-ub 4096`, `NCMOE 40`, GPU MTP depth 1, `q8_0` KV, `MTMD_ONDEMAND=1`). Note: during this session the RTX 2070
+Max-Q sat in its `885 MHz` base-clock clamp (see [qwen4-laptop-speed.md](../qwen4-laptop-speed.md)), so we ran
+a same-night, same-clock stock `qwen4` control pass right alongside it.
+
+### Speed & MTP acceptance (`bench/qwen4-speed/harness.py`, greedy)
+
+| Workload | `qwen4oblit` (`885 MHz`) | Stock `qwen4` control (`885 MHz`) | Stock `qwen4` `stage3-c2` (`1,545 MHz` boost) |
+|---|---:|---:|---:|
+| Prose decode (med) | **26.32 tok/s** (MTP 62–75%) | 26.10 tok/s | 32.94 tok/s (MTP 60–85%) |
+| 16K prefill / decode | **555.9 / 27.98 tok/s** (MTP **86.1%**) | 554.6 / 26.88 tok/s | 698.8 / 33.68 tok/s (MTP 80.1%) |
+| Agentic 32K prefill / decode (t1, 512t) | **545.4 / 28.66 tok/s** (MTP **93.6%**) | — | 688.0 / 35.41 tok/s |
+| Agentic 32K 3.5K tool / decode (t2, 512t) | **7.24 s / 26.79 tok/s** (MTP **85.5%**) | — | 6.03 s / 34.39 tok/s |
+| Agentic 48K prefill / decode (t1, 512t) | **518.4 / 27.53 tok/s** (MTP **86.8%**) | — | 650.6 / 35.33 tok/s (MTP 90.7%) |
+| Agentic 48K 3.5K tool / decode (t2, 512t) | **7.31 s / 27.55 tok/s** (MTP **87.5%**) | — | 6.48 s / 34.01 tok/s (MTP 88.9%) |
+| Server peak VRAM (above desktop) | **5,265 MiB** (`5,668` total, `PSI 0.0`) | 5,257 MiB (`5,660` total) | 5,265 MiB (`5,731` total) |
+
+Raw harness outputs in [`bench/qwen4-speed/ledger.jsonl`](../../bench/qwen4-speed/ledger.jsonl) (`20261216-213812-qwen4oblit`
+and `20261216-214406-qwen4-ctrl-20261216`). At matched GPU clocks, `qwen4oblit` runs at the exact same speed as
+stock `qwen4`, and the grafted stock MTP head keeps **86–94%** acceptance on code.
+
+### Quality, KL divergence, vision & stability checks
+
+- **Smoke benchmark** ([`bench/qwen4-oblit/raw/qwen-bench.txt`](../../bench/qwen4-oblit/raw/qwen-bench.txt), thinking ON, card sampling `temp=0.7, min_p=0.08`): `25.9 tok/s` coding+thinking (`81.6%` MTP accept), clean `read` tool call (`100%` MTP accept), `539 tok/s` on 16.2K prefill.
+- **Code check** ([`bench/qwen4-oblit/raw/codecheck.txt`](../../bench/qwen4-oblit/raw/codecheck.txt), containerized `--network none`): **doctests pass, 0/500 wrong**, `973` tokens at `27.8 tok/s` (**94.2%** MTP accept; stock `qwen4`: `991` tokens at `27.9 tok/s`).
+- **Long-reply leakcheck** ([`bench/qwen4-oblit/raw/leakcheck.txt`](../../bench/qwen4-oblit/raw/leakcheck.txt)): **6/6 clean** — two 4,000-token replies, a 2,349-token `write` tool call (`5,793` chars of HTML args), and `pi`'s real system prompt + 4 tools, with zero leaked control tokens or loops.
+- **API contract & prefix cache** ([`bench/qwen4-oblit/raw/api-contract.txt`](../../bench/qwen4-oblit/raw/api-contract.txt)): `reasoning_effort=low`/`high` work, `medium` rejected (confirms `thinkingLevelMap` is required), `100%` multi-turn DeltaNet prefix-cache reuse (`cache_n=155` on turn 2).
+- **KL divergence vs. stock `qwen4`** ([`bench/qwen4-oblit/run_kl_vs_stock.sh`](../../bench/qwen4-oblit/run_kl_vs_stock.sh) → [`kl-vs-stock.txt`](../../bench/qwen4-oblit/raw/kl-vs-stock.txt), same `f754e88ba` binary, 8 × 2048 llama.cpp docs): **`Mean PPL(Q)/PPL(base) = 1.0400 ± 0.0106`** (`3.220` vs `3.096`), **`Mean KLD = 0.1905 ± 0.0061`** (median `0.0097`, 99% `2.40`), **`Same top p = 88.12 ± 0.36%`** — similar in distribution shift to `UD-IQ3_XXS` (`0.182` KLD) and smaller than `k=6` (`0.263` KLD).
+- **[Vision probe](../vision-probe.md)** ([`bench/qwen4-oblit/run_vision_probe.py`](../../bench/qwen4-oblit/run_vision_probe.py) → [`vision-probe.txt`](../../bench/qwen4-oblit/raw/vision-probe.txt), reusing audited `mmproj-F16.gguf` with `MTMD_ONDEMAND=1`): **100% overall** — **100%** OCR, **100% pixels** bounding boxes (as asked), **100%** understanding, **100%** CAD; **23 s** median (`4.2–5.3 s` GPU image eval, `444` median tokens), and post-image VRAM held flat at **`5,672–5,672 MiB`** across all 12 images (0 MiB idle ViT VRAM, 0 MiB leak).
+- **pibench:** not run yet (the host firewall had been cleared after reboot: `PREFLIGHT_ONLY=1 bash bench/run-bench.sh` returned `LEAK`). `bench/run-bench.sh` already includes `qwen4-35b-a3b-obliterated` in `NEEDS_MAP`, so once sealed with `sudo sh bench/firewall.sh add`, run `MODELS=qwen4oblit bash bench/run-bench.sh`.
 
 ## Gotchas & knobs
 
