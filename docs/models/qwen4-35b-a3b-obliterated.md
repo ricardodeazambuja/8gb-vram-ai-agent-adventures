@@ -5,14 +5,14 @@
 > | | |
 > |---|---|
 > | On disk | 20.5 GB shard 1 (`UD-IQ4_XS` model + grafted stock MTP; optional 20.27 GB lossless repacked `UD-IQ4_XS-fast` auto-selected when present) + 11.5 GB shard 2 n-gram table (standalone download, or hard-linked from `qwen4` — same sha256) + 0.9 GB audited `mmproj-F16.gguf` (`qwen4vis`) |
-> | Where it lives | Identical to [Qwen4-35B-A3B](qwen4-35b-a3b.md): all 40 main layers' experts (`NCMOE 40`) in RAM, n-gram table on disk, `blk.40` MTP experts + dense layers on GPU (`--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`); **5,177 MiB** server VRAM with `UD-IQ4_XS-fast` (`−88 MiB` vs stock `5,265 MiB`; 0 MiB idle ViT) and ~20–21 GB RAM |
+> | Where it lives | Identical to [Qwen4-35B-A3B](qwen4-35b-a3b.md): all 40 main layers' experts (`NCMOE 40`) in RAM, n-gram table on disk, `blk.40` MTP experts + dense layers on GPU (`--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0`), plus default `MOE_VIEW_K=7` (no-renorm top-7 view slice); **5,590 MiB** total peak VRAM (`−156 MiB` vs original `5,746 MiB`; 0 MiB idle ViT) and ~20–21 GB RAM |
 > | Context | **64K** default (`CTX=131072` opt-in; auto-steps `BATCH`/`UBATCH` to `2048`) |
-> | Generation | **31.1–35.6 tok/s** with `UD-IQ4_XS-fast` at full GPU boost (`+8.2%` on `ctx16k` `32.10 → 34.74 tok/s`, `+2.1%` on `agentic32k_t1` `34.88 → 35.60 tok/s`; `26.3–28.7 tok/s` original at `885 MHz` clamp) |
-> | Prompt processing | **700.7 tok/s** (16K), **691.8 tok/s** (32K), **601.4 tok/s** (3.5K tool) with `UD-IQ4_XS-fast` (`+1.9–2.9%` long prefill, `+18.7%` short prefill vs original `UD-IQ4_XS`) |
+> | Generation | **33.7–37.5 tok/s** default (`UD-IQ4_XS-fast` + `MOE_VIEW_K=7` + MTP1: `36.79` at 16K, `37.45 / 36.54` at 32K, `33.9–37.2` prose; `31.1–35.6 tok/s` at full `k=8`) |
+> | Prompt processing | **685–701 tok/s** (16K), **677–692 tok/s** (32K), **611.5 tok/s** (3.5K tool), **54.9–97.9 tok/s** short turns (`+14–30%` vs original `UD-IQ4_XS`) |
 > | Code check | **correct, 0/500 wrong**, doctests pass, 973 tokens at 27.8 tok/s (**94.2%** MTP accept) |
 > | Long-reply leakcheck | **6/6 clean** (4,000-token replies, 2,349-token `write` tool call, real `pi` prompt) |
 > | KL vs. stock `qwen4` | **`+4.0%` PPL** (`3.220` vs `3.096`), **Mean KLD `0.190`**, **`88.1%`** same top-1 token (16K docs) |
-> | [pibench](../pibench.md) | **17/18** (`99%` hidden tests: `160/162`, **1.1 min** median, `1,621` median out tokens, `0` timeouts / `0` context overflows; `UD-IQ4_XS-fast`) |
+> | [pibench](../pibench.md) | **17/18** (`160/162 = 99%` hidden tests, **1.1 min** med, `0` timeouts at `UD-IQ4_XS-fast` `k=8`); 1-repeat spot-check at default `MOE_VIEW_K=7`: **51/54** (`94.4%`, 4/6 solved, **0.98 min** med, `0` timeouts) |
 > | [Vision probe](../vision-probe.md) | **100%** across all categories (**100%** OCR, **100% pixels** boxes, **100%** understanding, **100%** CAD; **23 s** med, `5,672 MiB` flat post-image VRAM with `MTMD_ONDEMAND=1`) |
 > | [Security audit](../security.md) | clean (template byte-identical to Qwen4 ref; 601/911 tensors byte-identical to stock Unsloth `UD-IQ4_XS`; third-party weight edits in `L6–L39` + `output.weight`) |
 > | Launch | `scripts/llm qwen4oblit` (uses the `qwen4` llama.cpp build) |
@@ -49,13 +49,15 @@ and `MTMD_ONDEMAND=1` stages `models/qwen4-35b-a3b/mmproj-F16.gguf` (`858 MiB`) 
 
 ## Install & run
 
-Uses the same `../llama.cpp-qwen4-laptop` (`qwen4-c2-avx2`, `f754e88ba`) build as `qwen4`
+Uses the same `../llama.cpp-qwen4-laptop` (`qwen4-c2-avx2`, `0c2932dbc`) build as `qwen4`
 ([Qwen4 install](qwen4-35b-a3b.md#install--run), [llama-cpp-builds.md](../llama-cpp-builds.md)).
 
 ```bash
-# 0. Build the tuned llama.cpp for Qwen4 next to this repo (skip if already built for qwen4)
-LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp \
-LLAMA_REF=f754e88ba79a1800b984c61905a9b301f0a1eb32 \
+# 0. Build the tuned llama.cpp for Qwen4 next to this repo (skip if already built for qwen4;
+#    reproduces 0c2932dbc cleanly from upstream + patches/llama.cpp-qwen4-c2-avx2.patch)
+LLAMA_REPO=https://github.com/ggml-org/llama.cpp \
+LLAMA_REF=b344b48b1fd6c54eaaf976d1743f7f0459e5d196 \
+PATCH=patches/llama.cpp-qwen4-c2-avx2.patch \
 SRC_DIR=../llama.cpp-qwen4-laptop \
 CUDA_VER=12.2 \
 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
@@ -136,19 +138,19 @@ Raw harness outputs in [`bench/qwen4-speed/ledger.jsonl`](../../bench/qwen4-spee
 and `20261216-214406-qwen4-ctrl-20261216`). At matched GPU clocks, `qwen4oblit` runs at the exact same speed as
 stock `qwen4`, and the grafted stock MTP head keeps **86–94%** acceptance on code.
 
-### Zero-C++ lossless repack upgrade (`UD-IQ4_XS-fast`, 2026-12-17)
+### Upgraded defaults: `UD-IQ4_XS-fast` + `MOE_VIEW_K=7` (2026-12-17)
 
-Applying [`repack_qwen4_gguf.py`](../../bench/qwen4-speed/repack_qwen4_gguf.py) (`--merge-gate-up --merge-qkv --bf16-to-f16 --router-f16 --blk40-exps-type q3_K`, `911 → 848` tensors, `BF16/F32→F16` max RMS error `5.5e-10`, GGUF audit `clean`) into `UD-IQ4_XS-fast/` (auto-selected by [`scripts/run-qwen.sh`](../../scripts/run-qwen.sh)) delivered both faster prefill/decode and **`−88 MiB` lower peak VRAM** in a same-session full-boost A/B harness comparison (`f754e88ba`, 64K `-ub 4096` + MTP1):
+1. **Zero-C++ lossless repack (`UD-IQ4_XS-fast`):** Applying [`repack_qwen4_gguf.py`](../../bench/qwen4-speed/repack_qwen4_gguf.py) (`--merge-gate-up --merge-qkv --bf16-to-f16 --router-f16 --blk40-exps-type q3_K`, `911 → 848` tensors, `BF16/F32→F16` max RMS error `5.5e-10`, GGUF audit `clean`) into `UD-IQ4_XS-fast/` (auto-selected by [`scripts/run-qwen.sh`](../../scripts/run-qwen.sh)) delivered faster prefill/decode and `−88 MiB` lower VRAM on the FP noise floor (`Mean KLD 0.0485`, `Mean Δp -0.026%`, `PPL 1.0084×`; [`kl-fast-vs-orig.txt`](../../bench/qwen4-oblit/raw/kl-fast-vs-orig.txt)).
+2. **Zero-overhead no-renorm top-7 MoE slice (`QWEN4_MOE_VIEW_K=7`, commit `0c2932dbc`, [`patches/llama.cpp-qwen4-moe-view-k.patch`](../../patches/llama.cpp-qwen4-moe-view-k.patch)):** Keeps exact top-8 softmax weight scaling (`RENORM=0`, `6.5×` lower PPL loss than renormalizing: `PPL 1.0082×`, `Mean KLD 0.1111`) and slices the descending `topk-moe.cu` output to 7 experts on trunk layers `blk.0..39` (`blk.40` MTP stays at full `k=8`). Shrinking CPU MoE stalls also keeps the RTX 2070 Max-Q boosted higher (`1,710 MHz` median vs `1,335–1,380 MHz`), pushing 32K agentic decode to **`37.45 tok/s`** (`92.8%` MTP accept) and peak VRAM down to **`5,590 MiB`** (`−156 MiB` vs original). Stock `qwen4` keeps `QWEN4_MOE_VIEW_K` unset (`k=8`).
 
-| Workload (`bench/qwen4-speed/harness.py`, greedy, full GPU boost) | `qwen4oblit` `UD-IQ4_XS` (`171013`) | `qwen4oblit` `UD-IQ4_XS-fast` (`171347`) | Delta |
-|---|---:|---:|---:|
-| Short prefill (`prose[0]`, 42t) | 42.2 tok/s | **50.1 tok/s** | **+18.7%** |
-| Prose decode (3 prompts) | 31.14 / 26.93 / 32.75 tok/s | **31.06 / 29.15 / 34.37 tok/s** | **−0.3% / +8.2% / +5.0%** |
-| 16K prefill / decode | 687.8 / 32.10 tok/s (86.1% acc) | **700.7 / 34.74 tok/s** (87.5% acc) | **+1.9% / +8.2%** |
-| Agentic 32K prefill / decode (t1, 512t) | 678.6 / 34.88 tok/s (93.6% acc) | **691.8 / 35.60 tok/s** (91.0% acc) | **+1.9% / +2.1%** |
-| Agentic 32K 3.5K tool / decode (t2, 512t) | 584.4 / 33.83 tok/s (85.5% acc) | **601.4** / 32.79 tok/s (83.5% acc) | **+2.9% / −3.1%** |
-| Total peak VRAM (incl. desktop) | 5,746 MiB (`max_psi 1.44`) | **5,658 MiB** (`max_psi 0.18`) | **−88 MiB** |
-| Direct KL vs. original `qwen4oblit` (8K docs) | reference | `Mean KLD 0.0485`, `Mean Δp -0.026%`, `PPL 1.0084×` | **FP noise floor** ([`kl-fast-vs-orig.txt`](../../bench/qwen4-oblit/raw/kl-fast-vs-orig.txt)) |
+| Workload (`bench/qwen4-speed/harness.py`, greedy, full GPU boost) | `qwen4oblit` `UD-IQ4_XS` (`171013`) | `UD-IQ4_XS-fast` `k=8` (`171347`) | **`UD-IQ4_XS-fast` + `MOE_VIEW_K=7`** (`182905`, default) | Total delta vs orig |
+|---|---:|---:|---:|---:|
+| Short prefill (`prose[0]`, 42t) | 42.2 tok/s | 50.1 tok/s | **54.9 tok/s** | **+30.1%** |
+| Prose decode (3 prompts) | 31.14 / 26.93 / 32.75 | 31.06 / 29.15 / 34.37 | **33.92 / 33.74 / 37.18 tok/s** | **+8.9% / +25.3% / +13.5%** |
+| 16K prefill / decode | 687.8 / 32.10 (86.1% acc) | **700.7** / 34.74 (87.5% acc) | 684.8 / **36.79 tok/s** (83.5% acc) | **−0.4% / +14.6%** |
+| Agentic 32K prefill / decode (t1, 512t) | 678.6 / 34.88 (93.6% acc) | **691.8** / 35.60 (91.0% acc) | 676.7 / **37.45 tok/s** (92.8% acc) | **−0.3% / +7.4%** |
+| Agentic 32K 3.5K tool / decode (t2, 512t) | 584.4 / 33.83 (85.5% acc) | 601.4 / 32.79 (83.5% acc) | **611.5 / 36.54 tok/s** (83.5% acc) | **+4.6% / +8.0%** |
+| Total peak VRAM (incl. desktop) | 5,746 MiB | 5,658 MiB (`−88 MiB`) | **5,590 MiB** | **−156 MiB** |
 
 ### Quality, KL divergence, vision & stability checks
 
@@ -158,7 +160,9 @@ Applying [`repack_qwen4_gguf.py`](../../bench/qwen4-speed/repack_qwen4_gguf.py) 
 - **API contract & prefix cache** ([`bench/qwen4-oblit/raw/api-contract.txt`](../../bench/qwen4-oblit/raw/api-contract.txt)): `reasoning_effort=low`/`high` work, `medium` rejected (confirms `thinkingLevelMap` is required), `100%` multi-turn DeltaNet prefix-cache reuse (`cache_n=155` on turn 2).
 - **KL divergence vs. stock `qwen4`** ([`bench/qwen4-oblit/run_kl_vs_stock.sh`](../../bench/qwen4-oblit/run_kl_vs_stock.sh) → [`kl-vs-stock.txt`](../../bench/qwen4-oblit/raw/kl-vs-stock.txt), same `f754e88ba` binary, 8 × 2048 llama.cpp docs): **`Mean PPL(Q)/PPL(base) = 1.0400 ± 0.0106`** (`3.220` vs `3.096`), **`Mean KLD = 0.1905 ± 0.0061`** (median `0.0097`, 99% `2.40`), **`Same top p = 88.12 ± 0.36%`** — similar in distribution shift to `UD-IQ3_XXS` (`0.182` KLD) and smaller than `k=6` (`0.263` KLD).
 - **[Vision probe](../vision-probe.md)** ([`bench/qwen4-oblit/run_vision_probe.py`](../../bench/qwen4-oblit/run_vision_probe.py) → [`vision-probe.txt`](../../bench/qwen4-oblit/raw/vision-probe.txt), reusing audited `mmproj-F16.gguf` with `MTMD_ONDEMAND=1`): **100% overall** — **100%** OCR, **100% pixels** bounding boxes (as asked), **100%** understanding, **100%** CAD; **23 s** median (`4.2–5.3 s` GPU image eval, `444` median tokens), and post-image VRAM held flat at **`5,672–5,672 MiB`** across all 12 images (0 MiB idle ViT VRAM, 0 MiB leak).
-- **[pibench](../pibench.md)** (sealed `SEALED INTERNET` sandbox, `MODELS=qwen4oblit bash bench/run-bench.sh`, `2026-12-17`, on **`UD-IQ4_XS-fast`**): **17/18** (`94%` solved, **`160/162 = 99%`** hidden tests passed, **1.1 min** median attempt — tied for fastest model in the benchmark with stock `qwen4` `low` — `1,621` median output tokens, `0` timeouts, `0` context overflows, `0` API errors): `bugfix-durations` 3/3 (`52–68 s`), `cli-wordfreq` 3/3 (`31–32 s`), `feature-inventory` 3/3 (`63–88 s`), `login-goodreads` 2/3 (`r1` 1/3, `r2–r3` 3/3), `scrape-books` 3/3 (`86–494 s`), `scrape-js-quotes` 3/3 (`27–36 s`). Full rows in [`bench/results/results.csv`](../../bench/results/results.csv) and [`bench/results/summary.md`](../../bench/results/summary.md).
+- **[pibench](../pibench.md)** (sealed `SEALED INTERNET` sandbox, `2026-12-17`):
+  - Full 3-repeat batch (`MODELS=qwen4oblit bash bench/run-bench.sh`, **`UD-IQ4_XS-fast`, `k=8`**): **17/18** (`94%` solved, **`160/162 = 99%`** hidden tests, **1.1 min** median — tied for fastest model with stock `qwen4` `low` — `1,621` median out tokens, `0` timeouts / `0` context overflows; [`results.csv`](../../bench/results/results.csv), [`summary.md`](../../bench/results/summary.md)).
+  - 1-repeat spot-check at default **`UD-IQ4_XS-fast` + `MOE_VIEW_K=7`** ([`pibench-fast-vk7-r1-20261217.txt`](../../bench/qwen4-oblit/raw/pibench-fast-vk7-r1-20261217.txt)): **`51/54` (`94.4%`) hidden tests**, 4/6 solved (`bugfix` 27/27 in 56 s, `cli` 6/6 in 35 s, `feature` 8/8 in 61 s, `js-quotes` 5/5 in 37 s, `scrape-books` 4/5, `login` 1/3), **`0.98 min` (`58.5 s`) median**, `0` timeouts / `0` tool errors. Pass `MOE_VIEW_K=0` for full `k=8` on ultra-strict tasks.
 
 ## Gotchas & knobs
 
@@ -168,7 +172,8 @@ Same knobs and gotchas as [Qwen4-35B-A3B](qwen4-35b-a3b.md#gotchas) (`CTX`, `NCM
 - **Default sampling follows OBLITERATUS's card:** `TEMP=0.7`, `TOP_P=0.95`, `MIN_P=0.08`, `TOP_K=0` (stock `qwen4`
   uses `TEMP=1.0`, `MIN_P=0`, `TOP_K=20`). Override via env vars if needed, or pass `TEMP=0.7 TOP_P=0.8 TOP_K=20 MIN_P=0 PRESENCE_PENALTY=1.5` for `reasoning_effort=off`.
 - **Optional runtime knobs verified on Qwen4 (2026-12-17):**
-  - **2× wider sparse attention (`+127 MiB` VRAM):** `EXTRA_ARGS="--override-kv qwen4exp.attention.indexer.top_k=int:4096" scripts/llm qwen4oblit` (fits easily alongside `UD-IQ4_XS-fast`'s `−88 MiB` savings; or `top_k=int:1024` for `+5.6–7.2%` long prefill).
+  - **Active MoE expert count (`MOE_VIEW_K`, default `7` on `qwen4oblit`, off on stock `qwen4`):** pass `MOE_VIEW_K=0 scripts/llm qwen4oblit` for full `k=8` (zero approximation), or `MOE_VIEW_K=6` for `+18.3%` raw decode (`PPL 1.048×`); optional `QWEN4_MOE_VIEW_K_LAYERS=2-38` keeps `blk.0, blk.1 (PLE), blk.39` at `k=8`.
+  - **2× wider sparse attention (`+127 MiB` VRAM):** `EXTRA_ARGS="--override-kv qwen4exp.attention.indexer.top_k=int:4096" scripts/llm qwen4oblit` (fits easily alongside `UD-IQ4_XS-fast` + `MOE_VIEW_K=7`'s `−156 MiB` savings; or `top_k=int:1024` for `+5.6–7.2%` long prefill).
   - **Instant KV-Vault startup pinning (`235.5 ms` restore for ~25K tokens):** `EXTRA_ARGS="--slot-save-path $HOME/.cache/qwen4-vault/slots --cache-ram 1024" scripts/llm qwen4oblit serve` — see [prompt-imprinting-vs-caching.md §3.1](../prompt-imprinting-vs-caching.md#31-pinning-a-book-or-knowledge-vault-in-qwen4s-kv-cache-at-startup).
   - **Revert to un-repacked original shard anytime:** pass `MODEL=models/qwen4-35b-a3b-obliterated/UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf` or delete `UD-IQ4_XS-fast/`.
 - **Vision projector:** `scripts/llm download qwen4oblit` fetches the audited 0.9 GB `models/qwen4-35b-a3b/mmproj-F16.gguf` via `qwen4vis` (shared with stock `qwen4`; if skipped by running `download-models.sh qwen4oblit` alone, the server degrades gracefully to text-only).

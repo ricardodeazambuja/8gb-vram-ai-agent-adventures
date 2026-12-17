@@ -387,6 +387,7 @@ case "$QMODEL" in
     _offload_min_batch=192
     _mmgpu=1
     _mm_ondemand=1
+    _moe_view_k=7
     _topk=0
     _temp=0.7 ;;
   lfm25)
@@ -652,6 +653,11 @@ if [ "$KIND" = moe ]; then
     if [ -n "${_offload_min_batch:-}" ]; then
       export GGML_OP_OFFLOAD_MIN_BATCH="${GGML_OP_OFFLOAD_MIN_BATCH:-$_offload_min_batch}"
       echo ">> MoE: CPU handles batches < $GGML_OP_OFFLOAD_MIN_BATCH tokens (GGML_OP_OFFLOAD_MIN_BATCH=$GGML_OP_OFFLOAD_MIN_BATCH)"
+    fi
+    MOE_VIEW_K="${MOE_VIEW_K:-${_moe_view_k:-}}"
+    if [ -n "$MOE_VIEW_K" ] && [ "$MOE_VIEW_K" != 0 ]; then
+      export QWEN4_MOE_VIEW_K="$MOE_VIEW_K"
+      echo ">> MoE: no-renorm top-$MOE_VIEW_K slice (QWEN4_MOE_VIEW_K=$MOE_VIEW_K; preserves top-8 weight scale)"
     fi
   else
     OFFLOAD_ARGS+=(--cpu-moe)
