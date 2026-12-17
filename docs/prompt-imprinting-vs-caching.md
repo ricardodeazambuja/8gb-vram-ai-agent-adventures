@@ -415,7 +415,51 @@ in a concrete PyTorch implementation with three notable engineering details (ver
    and `output.weight` externally in Python/PyTorch, synthesizing heuristic pseudo-mid-layer features from
    static token embeddings, and scoring a closed set of class tokens — not interactive multi-turn `pi` chat.
 
-### 4.3 What would actually change the verdict on an 8 GB laptop?
+### 4.3 Closed-form orthogonal & subspace rotations ("Platonic Self-Refinement")
+
+A third gradient-free direction generalizes 1D activation steering ($h \mapsto h + v$ [[18]](#references)[[19]](#references)[[20]](#references))
+into a **closed-form rigid rotation** of the residual stream. In
+[`ludocomito/platonic-self-refinement`](https://github.com/ludocomito/platonic-self-refinement) (Comito,
+2026 [[57]](#references)), paired last-prompt-token states are collected at one mid-late layer ($L_{18}$ on
+28-layer 7B models) from cold 0-shot prompts ($Z_0$) vs. 3-shot ICL prompts ($Z_{\text{ICL}}$), an orthogonal
+Procrustes map $R = UV^\top$ (or a rank-$k$ rotation $Q_k \in SO(k)$ inside the top-$k$ joint PCA subspace,
+`SubspaceRotation`) is fit with a single SVD and zero gradient steps, and patched **only on the final prefill
+token** (`only_first_pass=True`):
+
+$$\hat{h} = \mu_{\text{ICL}} + s\,(h - \mu_0)\,R^\top$$
+
+Auditing the repository's own implementation (`platonic_refinement/rotation.py`, `hook.py`) and raw JSON logs
+(`runs/*.json`) gives a clear verdict:
+
+- **Genuine geometric upgrade over 1D steering on base models:** Under 4-fold relation- and subject-disjoint
+  CV on CounterFact (2,000 test prompts), full orthogonal rotation roughly doubles what 1D mean-shift recovers
+  on base models (`Qwen2.5-7B`: `16.2%` 0-shot → `25.2%` mean shift → **`36.8%`** Procrustes vs. `47.4%`
+  3-shot ceiling; `OLMo-2-7B`: `19.9% → 27.5% → 39.3%`; `Falcon3-7B-Base`: `15.5% → 21.2% → 28.3%`). Circuit
+  ablation (`runs/report_mcircuit.json`) shows freezing downstream MLPs (`L19–L27`) destroys **`94.3%`** of
+  the gain while freezing attention costs only `5.0%` — the rotation aligns the residual with downstream MLP
+  factual readout.
+- **Why it is not directly useful on our local `llama.cpp` + instruct setup today:**
+  1. **Format/hedging cleanup, not new knowledge:** In `runs/report_mexamples.json` (`Qwen2.5-7B` base),
+     **`479 / 505` (`94.9%`)** of rescued misses were filler/hedge flips (e.g., `"the western suburbs of
+     Mumbai"` → `"Mumbai"`, `"which country?"` → `"Vietnam"`), vs. only `26 / 505` (`5.1%`) wrong-entity
+     flips. It cannot inject unseen facts or documents.
+  2. **Instruct + chat templates already do most of the work:** On `Qwen2.5-7B-Instruct` with its chat
+     template (`runs/publication_log_metrics.json`), 0-shot starts at `39.5%`, 1D shift gets `43.1%`, and
+     full Procrustes adds only **`+0.4 pts`** (`43.5%`, `7.3%` collateral; rank-64 subspace peaks at `45.2%`,
+     `4.9%` collateral).
+  3. **Prompt-distribution-specific (negative zero-shot transfer on Instruct QA):** Applying the
+     CounterFact-fitted rotation zero-shot to PopQA and TriviaQA (`runs/report_mcross.json`,
+     `report_molmo_popqa.json`) hurts `Qwen2.5-7B-Instruct` on both (`17.3% → 17.1%` PopQA, `53.9% → 52.1%`
+     TriviaQA) and hurts `Qwen2.5-7B` base on TriviaQA (`47.1% → 46.3%`) and `OLMo-2-7B` base on PopQA
+     (`25.7% → 23.0%`).
+  4. **No `llama.cpp` runtime hook:** Like [§4.2](#42-gated-frozen-backbone-sidecars--residual-buses-side-tuning-lst-and-neural-pcie),
+     `llama.cpp` only has additive 1D `build_cvec` (`h + v` on every token), not a prefill-only orthogonal
+     subspace hook — and `--cache-prompt` already caches a fixed 3-shot prefix with `0%` collateral damage.
+- **Idea worth tracking:** The rank-$k$ `SubspaceRotation` ($k \approx 32\text{–}64$, leaving $d - k$
+  dimensions untouched, ~1 MiB of floats) is a clean, zero-gradient successor to 1D control vectors if
+  `llama.cpp` ever gains prefill-token residual hooks for narrow stateless tasks or small (`0.5B–4B`) models.
+
+### 4.4 What would actually change the verdict on an 8 GB laptop?
 
 For imprinting system prompts or agent habits into local models to beat prefix caching here, three pieces
 would have to converge in `llama.cpp`:
@@ -1035,3 +1079,8 @@ compiled dataset into a short cloud/24+ GB GPU training run targeting whichever 
     [arXiv:2506.10943](https://arxiv.org/abs/2506.10943).
 56. Xiaoying Zhang, Baolin Peng, Ye Tian, Jingyan Zhou, et al. *Self-Tuning: Instructing LLMs to Effectively
     Acquire New Knowledge through Self-Teaching*. 2024. [arXiv:2406.06326](https://arxiv.org/abs/2406.06326).
+57. Ludovico Comito (`ludocomito`). *Platonic Self-Refinement: Distilling In-Context Factual Recall into a
+    Single Closed-Form Orthogonal Rotation* (MIT-licensed open-source code, cached JSON runs, and technical
+    blog post; not peer-reviewed). 2026.
+    [github.com/ludocomito/platonic-self-refinement](https://github.com/ludocomito/platonic-self-refinement) ·
+    [ludocomito.dev/blog/platonic-self-refinement](https://ludocomito.dev/blog/platonic-self-refinement/).
