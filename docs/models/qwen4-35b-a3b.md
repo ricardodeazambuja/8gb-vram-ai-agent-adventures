@@ -51,22 +51,17 @@ It needs about **20–21 GB of free RAM**: close heavy browser sessions first.
 
 ## Install & run
 
-It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures`) doesn't have. On this laptop Qwen4 runs from `../llama.cpp-qwen4-laptop/build/` on branch **`qwen4-c2-avx2`** (`f754e88ba`: upstream `b344b48b1` + in-place AVX2 `IQ4_XS`/`Q4_K` `MUL_MAT_ID` kernels + `MTMD_ONDEMAND=1` ephemeral GPU ViT staging with automatic CPU fallback, built with `-DGGML_OPENMP=OFF -DGGML_NATIVE=ON`, pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points. Both the fork branch and the self-contained patch ([`patches/llama.cpp-qwen4-c2-avx2.patch`](../../patches/llama.cpp-qwen4-c2-avx2.patch)) reproduce the exact binary; stock upstream `b344b48b1` also works out of the box (~30–33 tok/s, CPU ViT).
+It needs llama.cpp based on upstream `b344b48b1` (2026-12-13: sparse FA decode `#33682`, QSA row lists `#33007`, Qwen4 CUDA fusions, and MTP fixes `#33702`/`#33778`), which our default build (`adventures`) doesn't have. On this laptop Qwen4 runs from `../llama.cpp-qwen4-laptop/build/` on branch **`qwen4-c2-avx2`** (`0c2932dbc`: upstream `b344b48b1` + in-place AVX2 `IQ4_XS`/`Q4_K` `MUL_MAT_ID` kernels + `MTMD_ONDEMAND=1` ephemeral GPU ViT staging + env-gated `QWEN4_MOE_VIEW_K` [off for stock `qwen4`], built with `-DGGML_OPENMP=OFF -DGGML_NATIVE=ON`, pinned in [`config/llama-builds.conf`](../../config/llama-builds.conf)), or wherever `QWEN4_LLAMA` points. The self-contained 3-commit patch ([`patches/llama.cpp-qwen4-c2-avx2.patch`](../../patches/llama.cpp-qwen4-c2-avx2.patch)) reproduces the exact binary; stock upstream `b344b48b1` also works out of the box (~30–33 tok/s, CPU ViT).
 
 ```bash
-# 0. Build the tuned llama.cpp for Qwen4 next to this repo (from our fork)
-LLAMA_REPO=https://github.com/ricardodeazambuja/llama.cpp \
-LLAMA_REF=f754e88ba79a1800b984c61905a9b301f0a1eb32 \
+# 0. Build the tuned llama.cpp for Qwen4 next to this repo (upstream + self-contained patch)
+LLAMA_REPO=https://github.com/ggml-org/llama.cpp \
+LLAMA_REF=b344b48b1fd6c54eaaf976d1743f7f0459e5d196 \
+PATCH=patches/llama.cpp-qwen4-c2-avx2.patch \
 SRC_DIR=../llama.cpp-qwen4-laptop \
 CUDA_VER=12.2 \
 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
 bash scripts/build-llama-cuda.sh
-
-#    (Or build directly from upstream + the exported patch in this repo:)
-# LLAMA_REPO=https://github.com/ggml-org/llama.cpp LLAMA_REF=b344b48b1fd6c54eaaf976d1743f7f0459e5d196 \
-#   PATCH=patches/llama.cpp-qwen4-c2-avx2.patch SRC_DIR=../llama.cpp-qwen4-laptop \
-#   CUDA_VER=12.2 CMAKE_EXTRA_ARGS="-DGGML_OPENMP=OFF -DGGML_NATIVE=ON" \
-#   bash scripts/build-llama-cuda.sh
 
 # 1. Download + sha256-check (~33 GB), then audit it
 bash scripts/download-models.sh qwen4
@@ -188,6 +183,6 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 | `MTP` | 1 | Depth-1 speculative decoding with `blk.40` MTP experts on GPU + `--spec-draft-n-ubatch 256 -ctkd q8_0 -ctvd q8_0` (`MTP=0` disables) |
 | `GGML_OP_OFFLOAD_MIN_BATCH` | 192 | Keeps short turns (<192 tokens) on CPU (2.4× faster `pp32`, 1.8× faster `pp64`) |
 | `KVQUANT` | q8_0 | 64K = ~853 MiB (KV + indexer), 128K = ~1,705 MiB |
-| `QWEN4_LLAMA` | `../llama.cpp-qwen4-laptop` | local `qwen4-c2-avx2` (`f754e88ba`, `GGML_OPENMP=OFF`, AVX2 `MUL_MAT_ID` + `MTMD_ONDEMAND=1`) on upstream `b344b48b1` (`config/llama-builds.conf`) |
+| `QWEN4_LLAMA` | `../llama.cpp-qwen4-laptop` | local `qwen4-c2-avx2` (`0c2932dbc`, `GGML_OPENMP=OFF`, AVX2 `MUL_MAT_ID` + `MTMD_ONDEMAND=1` + env-gated `QWEN4_MOE_VIEW_K`) on upstream `b344b48b1` (`config/llama-builds.conf`) |
 | `MTMD_ONDEMAND` | 1 | Stages `mmproj-F16.gguf` onto GPU per image and frees immediately (0 MiB idle VRAM/RAM, auto CPU fallback) |
 | `EXTRA_ARGS` | | extra flags passed through to `llama-server` |
