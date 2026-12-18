@@ -76,7 +76,7 @@ python3 bench/qwen4-speed/repack_qwen4_gguf.py \
   models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
   models/qwen4-35b-a3b/UD-IQ4_XS-fast/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 
-# 2. Register pi provider (once; configures real off/low/high/xhigh levels + per-level budgets)
+# 2. Register pi provider (once; configures real off/low/high/xhigh levels + off non-thinking sampling)
 CTX=65536 bash scripts/configure-pi.sh
 
 # 3. Server + pi
@@ -168,7 +168,7 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 
 ## Gotchas
 
-- **`reasoning_effort` must be `off`, `low`, `high`, or `xhigh`.** `config/pi-provider.json` hides `minimal`/`medium` (`null`) so `pi` exposes only Qwen4's real 4 levels, maps `"off": "off"` (with non-thinking sampling `temp=0.7, top_p=0.8, presence_penalty=1.5` via `samplingParamsByThinkingLevel`, fixing an earlier bug where unmapped `off` fell back to `high`), and caps `low` at `reasoning_budget_tokens=1024` and `high` at `3072` (`xhigh` unbounded) to prevent runaway `<think>` loops. Both `scripts/llm` and `bench/run-bench.sh` default Qwen4 to `--thinking low` (18/18 on pibench in 32% less batch time).
+- **`reasoning_effort` must be `off`, `low`, `high`, or `xhigh`.** `config/pi-provider.json` hides `minimal`/`medium` (`null`) so `pi` exposes only Qwen4's real 4 levels, and maps `"off": "off"` with non-thinking sampling (`temp=0.7, top_p=0.8, presence_penalty=1.5` via `samplingParamsByThinkingLevel`, fixing an earlier bug where unmapped `off` fell back to `high`). Thinking stays uncapped so stock Qwen4 stops naturally without mid-thought truncation. Both `scripts/llm` and `bench/run-bench.sh` default Qwen4 to `--thinking low` (18/18 on pibench in 32% less batch time).
 - **`preserve_thinking` defaults to true**: earlier turns' reasoning stays in the prompt.
 - **Sampling is set for thinking.** The launcher sets thinking-mode sampling (`temp=1.0, top_p=0.95, top_k=20, min_p=0`). In `pi`, choosing `off` automatically sends Qwen4's non-thinking sampling (`temp=0.7, top_p=0.8, presence_penalty=1.5`); direct API callers using `reasoning_effort: "off"` should send them in the request or start the server with `TEMP=0.7 TOP_P=0.8 PRESENCE_PENALTY=1.5`.
 - **Different llama.cpp build** from every other model (see Install). Bonsai 2, Dory and LocateAnything need the

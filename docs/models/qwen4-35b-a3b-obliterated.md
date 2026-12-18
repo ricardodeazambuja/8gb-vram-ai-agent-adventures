@@ -64,9 +64,10 @@ slowed decode to `27.4 tok/s`.)*
 4. **Fixes kept in `config/pi-provider.json` and `scripts/run-qwen.sh` for stock `qwen4`:**
    - Lossless Track A repack (`UD-IQ4_XS-fast`, auto-selected when present: `−88 MiB` VRAM, `+2–8%` decode,
      `+1.9–18.7%` prefill, FP-floor `KLD 0.0485`) + NVMe symlink layout (`72.2 s → 25.1 s` cold boot).
-   - Clean 4-level `pi` `thinkingLevelMap` (`off / low / high / xhigh`, hiding phantom `minimal`/`medium`), fixing
-     the `off → high` bug with automatic non-thinking sampling, and per-level `reasoning_budget_tokens` (`1024` for
-     `low`, `3072` for `high`, unbounded `xhigh`).
+   - Clean 4-level `pi` `thinkingLevelMap` (`off / low / high / xhigh`, hiding phantom `minimal`/`medium`) and fixing
+     the `off → high` bug with automatic non-thinking sampling. *(The temporary `1024`/`3072`
+     `reasoning_budget_tokens` caps that were needed for `qwen4oblit` were removed once `qwen4oblit` was retired,
+     since stock `qwen4` stops cleanly on its own and was being clipped mid-design by those tight caps.)*
 
 ## Archived measurements & artifacts
 
