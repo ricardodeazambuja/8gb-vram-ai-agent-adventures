@@ -173,12 +173,16 @@ cfg = {"providers": {"bench": {
     "compat": {"supportsDeveloperRole": False},
     "models": [{"id": mid, "name": mid, "contextWindow": ctx, "input": inputs, "reasoning": True}]}}}
 # A template that accepts only some reasoning_effort levels (Qwen4: low/high/xhigh/off) needs pi's
-# thinkingLevelMap, or pi's default "medium" is rejected with HTTP 400: copy it from our provider config.
+# thinkingLevelMap (and per-level thinking budgets / off-mode sampling), or pi's default "medium" is
+# rejected with HTTP 400: copy them from our provider config.
 # Only for the models listed here, so earlier scores (Spark's map turns medium into high) stay comparable.
 NEEDS_MAP = {"qwen4-35b-a3b", "qwen4-35b-a3b-obliterated"}
 for m in json.load(open(provider)).get("models", []):
-    if m.get("id") == mid and mid in NEEDS_MAP and "thinkingLevelMap" in m:
-        cfg["providers"]["bench"]["models"][0]["thinkingLevelMap"] = m["thinkingLevelMap"]
+    if m.get("id") == mid and mid in NEEDS_MAP:
+        if "thinkingLevelMap" in m:
+            cfg["providers"]["bench"]["models"][0]["thinkingLevelMap"] = m["thinkingLevelMap"]
+        if "samplingParamsByThinkingLevel" in m:
+            cfg["providers"]["bench"]["models"][0]["samplingParamsByThinkingLevel"] = m["samplingParamsByThinkingLevel"]
 json.dump(cfg, open(path, "w"), indent=1)
 print(mid, ctx, "+".join(inputs))
 PY
@@ -255,10 +259,13 @@ for key in $MODELS; do
   start_server "$key"
   read -r mid ctx inputs < <(write_models_json "$BENCH/results/models.json")
   log "serving $mid, n_ctx=$ctx, input=$inputs"
-  # pi asks for reasoning effort "medium" by default. Spark's chat template accepts only high or
-  # low (and rejects the request otherwise); its card evaluates with high.
+  # pi asks for reasoning effort "medium" by default. Spark accepts only high/low (card uses high);
+  # Qwen4 accepts only off/low/high/xhigh (low scored 18/18 in 32% less batch time).
   THINK_ARGS=()
-  [ "$key" = spark ] && THINK_ARGS=(--thinking high)
+  case "$key" in
+    spark) THINK_ARGS=(--thinking high) ;;
+    qwen4|qwen4oblit) THINK_ARGS=(--thinking low) ;;
+  esac
   [ -n "${THINKING:-}" ] && THINK_ARGS=(--thinking "$THINKING")
   for rep in $(seq "$REPEATS"); do
     for task in $TASKS; do run_one "$key" "$mid" "$task" "$rep"; done

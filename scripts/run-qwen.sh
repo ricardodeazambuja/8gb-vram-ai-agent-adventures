@@ -369,8 +369,10 @@ case "$QMODEL" in
     # Automatically prefers the zero-C++ lossless repacked UD-IQ4_XS-fast/ shard (bench/qwen4-speed/repack_qwen4_gguf.py:
     # merged gate_up + qkv, BF16/router->F16, blk.40 Q3_K: -88 MiB VRAM, +2-8% decode, +1.9-18.7% prefill, KL 0.048)
     # when present, falling back to the downloaded UD-IQ4_XS/ shard if not repacked yet.
-    # Sampling follows the OBLITERATUS model card's thinking-mode recommendation (temp 0.7, top-p 0.95,
-    # min-p 0.08, top-k off). See docs/models/qwen4-35b-a3b-obliterated.md.
+    # Uses stock Qwen4 thinking-mode sampling (temp 1.0, top-p 0.95, top-k 20, min-p 0) and full k=8 experts
+    # (MOE_VIEW_K=0 default; pass MOE_VIEW_K=7 as an opt-in speed knob). A/B replay on 2026-12-17 showed the
+    # OBLITERATUS card's temp=0.7/top-k=0/min-p=0.08 caused 100% thinking spirals (even on stock qwen4) and
+    # cost 10-12% decode speed from full 248K-vocab CPU logit sorting. See docs/models/qwen4-35b-a3b-obliterated.md.
     KIND=moe
     _dir="$REPO_ROOT/models/qwen4-35b-a3b-obliterated"
     _fast="$_dir/UD-IQ4_XS-fast/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf"
@@ -378,7 +380,7 @@ case "$QMODEL" in
     _model=$([ -f "$_fast" ] && echo "$_fast" || echo "$_orig")
     _mmproj="$REPO_ROOT/models/qwen4-35b-a3b/mmproj-F16.gguf"
     ALIAS=qwen4-35b-a3b-obliterated
-    _ngl=99; _ctx=65536; _minp=0.08
+    _ngl=99; _ctx=65536; _minp=0
     _bin="${QWEN4_LLAMA:-$REPO_ROOT/../llama.cpp-qwen4-laptop}/build/bin/llama-server"
     _ncmoe=40
     _batch=4096
@@ -387,9 +389,9 @@ case "$QMODEL" in
     _offload_min_batch=192
     _mmgpu=1
     _mm_ondemand=1
-    _moe_view_k=7
-    _topk=0
-    _temp=0.7 ;;
+    _moe_view_k=0
+    _topk=20
+    _temp=1.0 ;;
   lfm25)
     # LiquidAI LFM2.5-24B-A2B: not a Qwen. 40 layers (30 short-conv + 10 GQA attention), the first 2
     # dense, then 64 experts / 4 active per layer (2.45B active). Text only. The QAD Q4_0 file was

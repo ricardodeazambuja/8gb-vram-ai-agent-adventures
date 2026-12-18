@@ -160,13 +160,9 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 
 ## Gotchas
 
-- **`reasoning_effort` must be `low`, `high`, `xhigh` or `off`.** pi's default thinking level is `medium`, which the
-  server rejects with HTTP 400. `config/pi-provider.json` maps pi's levels (`minimal`/`low`/`medium` → `low`, `high` → `high`,
-  `xhigh` → `xhigh`; `medium` was switched from `high` to `low` on 2026-12-13 after `low` scored 18/18 on pibench in 32% less batch time), and pibench copies that map into its own config.
+- **`reasoning_effort` must be `off`, `low`, `high`, or `xhigh`.** `config/pi-provider.json` hides `minimal`/`medium` (`null`) so `pi` exposes only Qwen4's real 4 levels, maps `"off": "off"` (with non-thinking sampling `temp=0.7, top_p=0.8, presence_penalty=1.5` via `samplingParamsByThinkingLevel`, fixing an earlier bug where unmapped `off` fell back to `high`), and caps `low` at `reasoning_budget_tokens=1024` and `high` at `3072` (`xhigh` unbounded) to prevent runaway `<think>` loops. Both `scripts/llm` and `bench/run-bench.sh` default Qwen4 to `--thinking low` (18/18 on pibench in 32% less batch time).
 - **`preserve_thinking` defaults to true**: earlier turns' reasoning stays in the prompt.
-- **Sampling is set for thinking.** The launcher sets the server's sampling once, with the thinking-mode values. A
-  request with `reasoning_effort` `off` should use temp 0.7, top-p 0.8, presence penalty 1.5 (Unsloth's page):
-  send them in the request, or start the server with `TEMP=0.7 TOP_P=0.8 PRESENCE_PENALTY=1.5`.
+- **Sampling is set for thinking.** The launcher sets thinking-mode sampling (`temp=1.0, top_p=0.95, top_k=20, min_p=0`). In `pi`, choosing `off` automatically sends Qwen4's non-thinking sampling (`temp=0.7, top_p=0.8, presence_penalty=1.5`); direct API callers using `reasoning_effort: "off"` should send them in the request or start the server with `TEMP=0.7 TOP_P=0.8 PRESENCE_PENALTY=1.5`.
 - **Different llama.cpp build** from every other model (see Install). Bonsai 2, Dory and LocateAnything need the
   default build, so the two coexist.
 - `--lazy-mode auto` needs mmap (the default). With `--load-mode none` or `--no-mmap` the 11.5 GB table would have
