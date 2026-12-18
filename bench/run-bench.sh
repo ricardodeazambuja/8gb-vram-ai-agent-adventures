@@ -176,7 +176,7 @@ cfg = {"providers": {"bench": {
 # thinkingLevelMap (and per-level thinking budgets / off-mode sampling), or pi's default "medium" is
 # rejected with HTTP 400: copy them from our provider config.
 # Only for the models listed here, so earlier scores (Spark's map turns medium into high) stay comparable.
-NEEDS_MAP = {"qwen4-35b-a3b", "qwen4-35b-a3b-obliterated"}
+NEEDS_MAP = {"qwen4-35b-a3b"}
 for m in json.load(open(provider)).get("models", []):
     if m.get("id") == mid and mid in NEEDS_MAP:
         if "thinkingLevelMap" in m:
@@ -264,7 +264,7 @@ for key in $MODELS; do
   THINK_ARGS=()
   case "$key" in
     spark) THINK_ARGS=(--thinking high) ;;
-    qwen4|qwen4oblit) THINK_ARGS=(--thinking low) ;;
+    qwen4) THINK_ARGS=(--thinking low) ;;
   esac
   [ -n "${THINKING:-}" ] && THINK_ARGS=(--thinking "$THINKING")
   for rep in $(seq "$REPEATS"); do

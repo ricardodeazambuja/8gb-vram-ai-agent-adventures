@@ -20,7 +20,6 @@ Two health warnings before the numbers:
 | [ThinkingCap Gemma 4 26B](models/thinkingcap-gemma4-26b-a4b.md) | MoE, 4B active | IQ4_XS, 13.6 GB | 64K | 17.4 tok/s | same | 352 tok/s | 17/18 | not run | `scripts/llm thinkingcap` |
 | [Qwen3.6-35B-A3B](models/qwen3.6-35b-a3b.md) | MoE, 3B active | UD-IQ4_XS, 17.7 GB | 128K | 22.8 tok/s | 39.4 tok/s | 221 tok/s | 16/18 | **100%** | `scripts/llm qwen36` |
 | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) | MoE, 3B active + 20B n-gram table | UD-IQ4_XS, 20.5 GB + 11.5 GB read from disk | 64K (128K) | 25.3 tok/s (2026-12-04) | **33–35 tok/s** ⁴ | **699 tok/s** | **18/18** (`low`) / 17/18 | 95–100% (**16 s**) | `scripts/llm qwen4` |
-| [Qwen4-35B-A3B-OBLITERATED](models/qwen4-35b-a3b-obliterated.md) | MoE, 3B active + 20B n-gram table | UD-IQ4_XS-fast, 20.3 GB + hard-linked 11.5 GB | 64K (128K) | **34–37.5 tok/s** ⁵ | same (`qwen4` parity) | **685–701 tok/s** ⁵ | **17/18** (1.1 min) | **100%** (23 s) | `scripts/llm qwen4oblit` |
 | [Qwen3.8 distill](models/qwen3.8-35b-a3b-distill.md) | MoE, 3B active | IQ4_XS, 19.6 GB | 128K | 26.2 tok/s | **49.0 tok/s** | 167 tok/s | 16/18 | 88% | `scripts/llm distill` |
 | [Flint](models/flint.md) | MoE, 2.5B active | UD-Q3_K_XL, 18.5 GB | 128K | 24.3 tok/s | 32.1 tok/s | 542 tok/s | **18/18** | text only | `scripts/llm flint` |
 | [Groot-19B-A3B](models/groot-19b-a3b.md) | MoE, 3B active | Q4_K_M, 11.7 GB | 128K | **39.5 tok/s** | 47.4 tok/s | **887 tok/s** | **18/18** | 74% | `scripts/llm groot` |
@@ -51,7 +50,6 @@ with an f16 cache 128K only fits at `NCMOE=27`, 19.5 tok/s). It comes from a dif
 the two aren't a like-for-like comparison.
 ³ With `CTX=131072 LOOP_KV=last_loop`: 30.1 tok/s.
 ⁴ 2026-12-13 tuned build (`qwen4-c2-avx2` `f754e88ba`: `GGML_OPENMP=OFF`, in-place AVX2 `MUL_MAT_ID`, GPU-resident MTP depth 1, `-ub 4096`, `MTMD_ONDEMAND=1` on-demand GPU vision): 32.9 tok/s prose / 35.3 tok/s 48K code, 699 tok/s 16K prefill, 18/18 pibench (`low`, 1.1 min median) / 17/18 (`high`, 1.2 min), 16 s vision median with 0 MiB idle ViT VRAM ([full report](qwen4-laptop-speed.md)).
-⁵ Upgraded on 2026-12-17 with lossless Track A repack (`UD-IQ4_XS-fast`) + default zero-overhead no-renorm `MOE_VIEW_K=7` (`0c2932dbc`, overridable with `MOE_VIEW_K=0` for full `k=8`): `33.7–37.5 tok/s` decode (`36.79` 16K, `37.45 / 36.54` 32K, `+14.6%` at 16K), `−156 MiB` total peak VRAM (`5,590 MiB`), **17/18** (`160/162`) sealed `pibench` at `k=8` (`1.1 min` med) / 51/54 spot-check at `k=7` (`0.98 min` med), and 100% vision ([model page](models/qwen4-35b-a3b-obliterated.md)).
 
 **pibench** = our six-chore agentic benchmark, solved attempts out of 18
 ([details](pibench.md)). **Vision** = our 12-image probe, overall score

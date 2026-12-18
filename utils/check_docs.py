@@ -26,6 +26,7 @@ CHEAT = REPO / "docs" / "cheatsheet.md"
 START, END = "<!-- llm-list:start (generated: python3 utils/check_docs.py --fix) -->", "<!-- llm-list:end -->"
 LLM_SUBCOMMANDS = {"list", "ls", "names", "status", "stop", "help", "download", "get"}
 PAGES_WITHOUT_LLM = {"README.md", "gemma4-12b-agentic.md", "gemma4-12b-coder.md",  # template; retired
+                     "qwen4-35b-a3b-obliterated.md",                                 # retired
                      "flux2-klein-4b.md", "iris-3b.md", "sdxl.md"}                   # scripts/imagine
 IMAGINE_PAGES = {"flux2-klein-4b.md": "klein", "iris-3b.md": "iris", "sdxl.md": "sdxl"}
 problems = []

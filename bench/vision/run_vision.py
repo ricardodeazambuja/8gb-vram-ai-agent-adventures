@@ -40,7 +40,6 @@ MODELS = {  # key -> (launch env, launch script) ; every one with its vision pro
     "groot": ({"QMODEL": "groot"}, "scripts/run-qwen.sh"),
     "ornith": ({"QMODEL": "ornith"}, "scripts/run-qwen.sh"),
     "qwen4": ({"QMODEL": "qwen4"}, "scripts/run-qwen.sh"),  # its second llama.cpp build; projector on the CPU
-    "qwen4oblit": ({"QMODEL": "qwen4oblit"}, "scripts/run-qwen.sh"),  # refusal-removed Qwen4 drop-in + MTMD_ONDEMAND=1
     "lfm3vl": ({"QMODEL": "lfm3vl"}, "scripts/run-qwen.sh"),
     # The same models through scripts/llm, at the launcher's defaults (expert cache; Gemma's q8_0 KV, 32K; 2026-11-07).
     "gemma-llm": ({"LLM": "gemma"}, "llm"),
@@ -49,7 +48,6 @@ MODELS = {  # key -> (launch env, launch script) ; every one with its vision pro
     "ornith-llm": ({"LLM": "ornith"}, "llm"),
     "groot-llm": ({"LLM": "groot"}, "llm"),
     "qwen4-llm": ({"LLM": "qwen4"}, "llm"),  # same settings as "qwen4" (static split, no cache; 2026-12-04)
-    "qwen4oblit-llm": ({"LLM": "qwen4oblit"}, "llm"),  # refusal-removed Qwen4 drop-in through scripts/llm
 }
 MAX_TOKENS = 12000
 TIMEOUT = 900

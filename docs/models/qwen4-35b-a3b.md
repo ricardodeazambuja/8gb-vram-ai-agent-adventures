@@ -68,7 +68,15 @@ bash scripts/download-models.sh qwen4
 bash utils/audit-gguf.sh models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
   --ref bench/audits/2026-12-04/qwen4-35b-a3b-ref-chat_template.jinja
 
-# 2. Register pi provider (once; maps pi's default "medium" -> "low")
+# 1b. Optional (recommended, ~2 min, zero C++): lossless Track A repack into UD-IQ4_XS-fast/
+#     (-88 MiB VRAM, faster prefill/decode, FP-floor KL ~0.048; auto-selected by scripts/run-qwen.sh)
+mkdir -p models/qwen4-35b-a3b/UD-IQ4_XS-fast
+python3 bench/qwen4-speed/repack_qwen4_gguf.py \
+  --merge-gate-up --merge-qkv --bf16-to-f16 --router-f16 --blk40-exps-type q3_K \
+  models/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+  models/qwen4-35b-a3b/UD-IQ4_XS-fast/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+
+# 2. Register pi provider (once; configures real off/low/high/xhigh levels + per-level budgets)
 CTX=65536 bash scripts/configure-pi.sh
 
 # 3. Server + pi
@@ -167,6 +175,10 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
   default build, so the two coexist.
 - `--lazy-mode auto` needs mmap (the default). With `--load-mode none` or `--no-mmap` the 11.5 GB table would have
   to fit in RAM.
+- **Optional NVMe symlink for `2.88×` faster cold boot (dual-drive laptops):** If your repo and `models/` sit on a secondary SATA SSD while `/` is an NVMe SSD, copying the `20.27 GB` `UD-IQ4_XS-fast` Shard 1 + `11.52 GB` Shard 2 (`31.8 GB` total) onto the NVMe (e.g. `~/.local/share/qwen4-nvme/`) and symlinking both into `models/qwen4-35b-a3b/UD-IQ4_XS-fast/` (keeping untouched originals on the SATA drive) cut measured true cold boot from **`72.21 s` (SATA) → `25.07 s` (NVMe)** (`scripts/llm` uses `stat -Lc %s`, so the RAM guard follows symlinks cleanly).
+- **Opt-in active MoE expert count (`MOE_VIEW_K`, default `0` = full `k=8`):** pass `MOE_VIEW_K=7 scripts/llm qwen4` for opt-in no-renorm top-7 speed (`+11.5%` raw decode, `PPL 1.0082×`, `−68 MiB` VRAM; trades some multi-step debugging reliability — see [qwen4-laptop-speed.md](../qwen4-laptop-speed.md#track-b-cpp-sweep)).
+- **Opt-in 2× wider sparse attention (`+127 MiB` VRAM):** `EXTRA_ARGS="--override-kv qwen4exp.attention.indexer.top_k=int:4096" scripts/llm qwen4`.
+- **Instant KV-Vault startup pinning (`235.5 ms` restore for ~25K tokens):** `EXTRA_ARGS="--slot-save-path $HOME/.cache/qwen4-vault/slots --cache-ram 1024" scripts/llm qwen4 serve` — see [prompt-imprinting-vs-caching.md §3.1](../prompt-imprinting-vs-caching.md#31-pinning-a-book-or-knowledge-vault-in-qwen4s-kv-cache-at-startup).
 - Disk: about 33 GB for both shards and the projector.
 
 ## Knobs

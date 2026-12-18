@@ -61,7 +61,7 @@ container with no network at all. The nuts and bolts (and how to run it yourself
 | 🥇 [**Gemma 4 26B-A4B**](models/gemma4-26b-a4b.md) | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4.8 min | 0 |
 | 🥇 [**Groot-19B-A3B**](models/groot-19b-a3b.md) ² | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3.1 min | 0 |
 | [ThinkingCap Gemma 4 26B](models/thinkingcap-gemma4-26b-a4b.md) ² | 17/18 | 98% | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 5.5 min | 0 |
-| [Qwen4-35B-A3B-OBLITERATED](models/qwen4-35b-a3b-obliterated.md) (`UD-IQ4_XS-fast`) ¹¹ | **17/18** | 99% | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | **1.1 min** | 0 |
+| [Qwen4-35B-A3B-OBLITERATED](models/qwen4-35b-a3b-obliterated.md) (`UD-IQ4_XS-fast`, retired) ¹¹ | **17/18** | 99% | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | **1.1 min** | 0 |
 | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) (`high`) ¹⁰ | 17/18 | 99% | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 1.2 min | 0 |
 | [Qwen3.8 distill](models/qwen3.8-35b-a3b-distill.md) | 16/18 | 98% | 3/3 | 3/3 | 3/3 | 2/3 | 2/3 | 3/3 | 2.5 min | 0 |
 | [Qwen3.6-35B-A3B](models/qwen3.6-35b-a3b.md) | 16/18 | 96% | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3.4 min | 0 |
@@ -105,9 +105,9 @@ on small, self-contained jobs. It doesn't tell you who will refactor your monore
 - **Qwen4-35B-A3B** — the sprinter that checks its work. Half the output tokens of Qwen3.6 and the shortest median time
   of any model here: **1.1 min** per task with **18/18** solved at `reasoning_effort=low` (now pi's default) and **1.2 min**
   (17/18) at `high`, with zero timeouts and zero API errors ([optimization report](qwen4-laptop-speed.md)).
-- **Qwen4-35B-A3B-OBLITERATED** — matches stock Qwen4's speed and coding discipline: **17/18** (`160/162` hidden tests,
-  same single `login-goodreads` miss) in **1.1 min** median (`1,621` median output tokens) on the lossless `UD-IQ4_XS-fast`
-  repack with `0` timeouts and `0` context overflows ([model page](models/qwen4-35b-a3b-obliterated.md)).
+- **Qwen4-35B-A3B-OBLITERATED (retired)** — matched stock Qwen4 on bounded `pibench` (**17/18**, `160/162` hidden tests,
+  `1.1 min` median on `UD-IQ4_XS-fast`), but was retired after live debugging showed abliteration weakened natural
+  `</think>` stopping under ambiguity ([retired note](models/qwen4-35b-a3b-obliterated.md)).
 - **Flint** — the careful one. Probes, tests, audits beyond the bug report, cleans up its scratch
   files. Its one vice is wandering: the same scraping chore took 6 minutes once and 13 the next.
 - **Gemma 4 26B** — the surprise. Weak published agentic scores, perfect here. Thinks long, acts

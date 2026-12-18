@@ -17,10 +17,8 @@
 #   e4b      NVIDIA Nemotron 3.5 Bolt E4B     DENSE 8B (4B eff.), 6.2 GB -> all on GPU (-ngl 999), upstream
 #   groot    Groot-19B-A3B-261023 Q4_K_M      MoE, 3B active, 11.7 GB -> experts partly in RAM, upstream
 #   ornith   Ornith-1.5-35B-A3B Q4_K_M        MoE, 3B active, 21.7 GB -> experts in RAM, upstream
-#   qwen4    Qwen4-35B-A3B UD-IQ4_XS          MoE, 3B active, 20.5 GB + 11.5 GB n-gram table read from disk,
-#            experts in RAM; needs the fork's adventures-sync-2026-12-04 build (QWEN4_LLAMA)
-#   qwen4oblit Qwen4-35B-A3B-OBLITERATED UD-IQ4_XS  refusal-removed sibling of qwen4 (same 2-shard + MTP layout,
-#            reuses qwen4's mmproj-F16.gguf and QWEN4_LLAMA build; card sampling temp 0.7 / min-p 0.08 / top-k 0)
+#   qwen4    Qwen4-35B-A3B UD-IQ4_XS          MoE, 3B active, 20.5 GB (or 20.3 GB UD-IQ4_XS-fast) + 11.5 GB n-gram table
+#            read from disk, experts in RAM; needs the qwen4-c2-avx2 build (QWEN4_LLAMA)
 #   lfm25    LFM2.5-24B-A2B QAD Q4_0          MoE, 2B active, 13.6 GB -> experts partly in RAM, upstream
 #   lfm3     LFM3-1.7B Q8_0                   DENSE, all on GPU, agent model
 #   lfm3vl   LFM3-VL-2B Q8_0                  DENSE, all on GPU, vision (--image)
@@ -43,7 +41,7 @@
 # weights (the per-model CTX below).
 #
 # Config (override via env vars):
-#   QMODEL     qwen36 | distill | bonsai2 | bonsai2q2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4oblit | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash  (default: qwen36)
+#   QMODEL     qwen36 | distill | bonsai2 | bonsai2q2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash  (default: qwen36)
 #   MODEL      path to the .gguf                       (default: per QMODEL)
 #   MMPROJ     vision projector                        (default: per QMODEL; used with --image)
 #   MMPROJ_GPU 1 = vision projector on the GPU, 0 = CPU  (default: 0; qwen3vl 1 — its 0.75 GB
@@ -344,7 +342,12 @@ case "$QMODEL" in
     # See docs/models/qwen4-35b-a3b.md and docs/qwen4-laptop-speed.md.
     KIND=moe
     _dir="$REPO_ROOT/models/qwen4-35b-a3b"
-    _model="$_dir/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+    # Automatically prefer the zero-C++ lossless repacked UD-IQ4_XS-fast/ shard (bench/qwen4-speed/repack_qwen4_gguf.py:
+    # merged gate_up + qkv, BF16/router->F16, blk.40 Q3_K: -88 MiB VRAM, faster prefill/decode, KL ~0.048) when present,
+    # falling back to the untouched UD-IQ4_XS/ download otherwise.
+    _fast="$_dir/UD-IQ4_XS-fast/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+    _orig="$_dir/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+    _model=$([ -f "$_fast" ] && echo "$_fast" || echo "$_orig")
     _mmproj="$_dir/mmproj-F16.gguf"
     ALIAS=qwen4-35b-a3b
     _ngl=99; _ctx=65536; _minp=0
@@ -361,36 +364,6 @@ case "$QMODEL" in
     _offload_min_batch=192
     _mmgpu=1
     _mm_ondemand=1
-    _temp=1.0 ;;
-  qwen4oblit)
-    # OBLITERATUS Qwen4-35B-A3B-OBLITERATED (PersonneAdmin Unsloth-recipe UD-IQ4_XS + grafted stock MTP):
-    # 1:1 drop-in sibling of qwen4 (same 911->848 shard-1 tensor layout, bit-identical hard-linked shard-2 n-gram
-    # table, untouched vision tower reusing models/qwen4-35b-a3b/mmproj-F16.gguf, and same qwen4-c2-avx2 build).
-    # Automatically prefers the zero-C++ lossless repacked UD-IQ4_XS-fast/ shard (bench/qwen4-speed/repack_qwen4_gguf.py:
-    # merged gate_up + qkv, BF16/router->F16, blk.40 Q3_K: -88 MiB VRAM, +2-8% decode, +1.9-18.7% prefill, KL 0.048)
-    # when present, falling back to the downloaded UD-IQ4_XS/ shard if not repacked yet.
-    # Uses stock Qwen4 thinking-mode sampling (temp 1.0, top-p 0.95, top-k 20, min-p 0) and full k=8 experts
-    # (MOE_VIEW_K=0 default; pass MOE_VIEW_K=7 as an opt-in speed knob). A/B replay on 2026-12-17 showed the
-    # OBLITERATUS card's temp=0.7/top-k=0/min-p=0.08 caused 100% thinking spirals (even on stock qwen4) and
-    # cost 10-12% decode speed from full 248K-vocab CPU logit sorting. See docs/models/qwen4-35b-a3b-obliterated.md.
-    KIND=moe
-    _dir="$REPO_ROOT/models/qwen4-35b-a3b-obliterated"
-    _fast="$_dir/UD-IQ4_XS-fast/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf"
-    _orig="$_dir/UD-IQ4_XS/Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-00001-of-00002.gguf"
-    _model=$([ -f "$_fast" ] && echo "$_fast" || echo "$_orig")
-    _mmproj="$REPO_ROOT/models/qwen4-35b-a3b/mmproj-F16.gguf"
-    ALIAS=qwen4-35b-a3b-obliterated
-    _ngl=99; _ctx=65536; _minp=0
-    _bin="${QWEN4_LLAMA:-$REPO_ROOT/../llama.cpp-qwen4-laptop}/build/bin/llama-server"
-    _ncmoe=40
-    _batch=4096
-    _ubatch=4096
-    _mtp=1
-    _offload_min_batch=192
-    _mmgpu=1
-    _mm_ondemand=1
-    _moe_view_k=0
-    _topk=20
     _temp=1.0 ;;
   lfm25)
     # LiquidAI LFM2.5-24B-A2B: not a Qwen. 40 layers (30 short-conv + 10 GQA attention), the first 2
@@ -545,7 +518,7 @@ case "$QMODEL" in
     _ncmoe=
     _temp=0 ;;
   *)
-    echo "ERROR: unknown QMODEL='$QMODEL' (use qwen36 | distill | bonsai2 | bonsai2q2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4oblit | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash)"; exit 1 ;;
+    echo "ERROR: unknown QMODEL='$QMODEL' (use qwen36 | distill | bonsai2 | bonsai2q2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash)"; exit 1 ;;
 esac
 
 MODEL="${MODEL:-$_model}"
@@ -555,7 +528,7 @@ MTMD_ONDEMAND="${MTMD_ONDEMAND:-${_mm_ondemand:-0}}"
 IMAGE_MAX_TOKENS="${IMAGE_MAX_TOKENS:-${_imgmax:-}}"
 if [ "$KIND" = moe ]; then CTX="${CTX:-${_ctx:-131072}}"; else CTX="${CTX:-${_ctx:-32768}}"; fi
 # Qwen4 128K opt-in safety: -ub 4096 + MTP1 exceeds daytime VRAM at CTX > 65536, so step default batch/ubatch to 2048.
-if { [ "$QMODEL" = qwen4 ] || [ "$QMODEL" = qwen4oblit ]; } && [ "$CTX" -gt 65536 ] 2>/dev/null; then
+if [ "$QMODEL" = qwen4 ] && [ "$CTX" -gt 65536 ] 2>/dev/null; then
   _batch=2048
   _ubatch=2048
 fi
@@ -676,7 +649,7 @@ if [ "$MTP" = 1 ]; then
   if [ "$KIND" = dense ]; then
     SPEC_ARGS=(--spec-type draft-mtp --spec-draft-p-min 0)
     echo ">> MTP: speculative decoding with the embedded MTP head (p_min forced to 0)"
-  elif [ "$QMODEL" = qwen4 ] || [ "$QMODEL" = qwen4oblit ]; then
+  elif [ "$QMODEL" = qwen4 ]; then
     SPEC_ARGS=(--spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-n-ubatch 256 -ctkd "$KVQUANT" -ctvd "$KVQUANT")
     echo ">> MTP: $QMODEL depth-1 speculative decoding (blk.40 on GPU, draft ubatch 256, draft KV $KVQUANT)"
   else

@@ -47,7 +47,6 @@ an MoE model without the expert cache.
 | [Gemma 4 26B-A4B](models/gemma4-26b-a4b.md) | agent | `scripts/llm gemma` | agent that also sees (18/18, vision 100%) |
 | [Qwen3.6-35B-A3B](models/qwen3.6-35b-a3b.md) | agent | `scripts/llm qwen36` | our yardstick, agent + vision (16/18, vision 100%) |
 | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) | agent | `scripts/llm qwen4` | Qwen3.6's successor, fastest agent + on-demand GPU vision (18/18 low / 17/18 high; second llama.cpp build) |
-| [Qwen4-35B-A3B-OBLITERATED](models/qwen4-35b-a3b-obliterated.md) | agent | `scripts/llm qwen4oblit` | refusal-removed Qwen4 drop-in + MTP + on-demand GPU vision (17/18 pibench, vision 100%, codecheck 0/500; second llama.cpp build) |
 | [Bonsai 2 27B ternary](models/bonsai2-27b.md) | agent | `scripts/llm bonsai2` | big brain in 6 GB, 32K context (16/18) |
 | [Qwen3.8 35B-A3B distill](models/qwen3.8-35b-a3b-distill.md) | agent | `scripts/llm distill` | quick jobs (16/18) |
 | [Ornith-1.5-35B-A3B](models/ornith-1.5-35b-a3b.md) | agent | `scripts/llm ornith` | Qwen3.6 that trained on its own tasks (14/18) |
