@@ -26,6 +26,8 @@ Two health warnings before the numbers:
 | [LFM2.5-24B-A2B](models/lfm2.5-24b-a2b.md) | conv/attention MoE, 2B active | Q4_0 (QAD), 13.6 GB | 128K | 31.5 tok/s | 43.5 tok/s | ~940 tok/s | 10/18 | text only | `scripts/llm lfm25` |
 | [Ornith-1.5-35B-A3B](models/ornith-1.5-35b-a3b.md) | MoE, 3B active | Q4_K_M, 21.7 GB | 128K | ~31 tok/s | 40.4 tok/s | ~490 tok/s | 14/18 | 97% | `scripts/llm ornith` |
 | [Nemotron 3.5 Bolt 74B](models/nemotron-bolt-74b.md) | hybrid MoE, 9B active | IQ2 (QAD), 22.0 GB | 128K | 14.0 tok/s | same | 310 tok/s | 15/18 | 91% | `scripts/llm bolt` |
+| [Bonsai 2.5 27B](models/bonsai2.5-27b.md) | dense 27B, ternary + draft head | PTQ1_0-mtp, 6.23 GB | 24K (32K without the draft head) | 46.1 tok/s | same | 257 tok/s | **18/18** | not run | `scripts/llm bonsai25` |
+| [Nemotron 3.5 Lightning 30B-A3B](models/nemotron-lightning-30b-a3b.md) | hybrid MoE, 3B active | Q4_0, 18.9 GB + 1.16 GB draft | 64K | not measured at this clock | 38.3 tok/s | 549 tok/s | 14/18 | text only | `scripts/llm lightning` |
 | [Bonsai 2 27B](models/bonsai2-27b.md) | dense 27B, ternary | PTQ1_0, 5.95 GB | 32K | 38.0 tok/s | same | 277 tok/s | 16/18 | 98% | `scripts/llm bonsai2` |
 | [Qwen3-VL-8B](models/qwen3-vl-8b.md) | dense 8B + vision | Q4_K_M + projector | 16K | ~38 tok/s | same | 830–900 tok/s | 1/18 | 89% | `scripts/llm qwen3vl` |
 | [Dory1.0-4B](models/dory1.0-4b.md) | dense 4B, looped | Q5_K_M | 64K (128K ³) | 29.3 tok/s | same | 852 tok/s | 14/18 | text only | `scripts/llm dory` |
@@ -146,7 +148,7 @@ numbers are in the one at the top.
 one's thinking is: 557–784 tokens for the distill, about 1.5K for Flint and Bonsai, ~3.5K for
 Qwen3.6, ~4.7K for Spark.
 
-## The top tier, and where Qwen4 lands (updated 2026-12-13)
+## The top tier, and where Qwen4 lands (updated 2026-12-22)
 
 The agents that score 16/18 or better on [pibench](pibench.md), side by side. "Time per task" is pibench's median per
 attempt; decode is what `scripts/llm` gives (expert cache where it helps, or `qwen4-c2-avx2` for Qwen4).
@@ -154,6 +156,7 @@ attempt; decode is what `scripts/llm` gives (expert cache where it helps, or `qw
 | Model | pibench | Time per task | Vision | Decode with `scripts/llm` |
 |---|---:|---:|---:|---:|
 | [**Qwen4-35B-A3B**](models/qwen4-35b-a3b.md) (`low` default / `high`) | **18/18** / 17/18 | **1.1 min** / 1.2 min | 95–100% (**16 s**) | **33–35 tok/s** |
+| [Bonsai 2.5 27B](models/bonsai2.5-27b.md) (24K, draft head) | **18/18** | 1.9 min (GPU held at 885 MHz) | not run | 46 tok/s |
 | [Groot-19B-A3B](models/groot-19b-a3b.md) | **18/18** | 3.1 min | 74% | 47 tok/s |
 | [Flint](models/flint.md) | **18/18** | 4.3 min | text only | 32 tok/s |
 | [Gemma 4 26B-A4B](models/gemma4-26b-a4b.md) | **18/18** | 4.8 min | **100%** | 30 tok/s |

@@ -47,7 +47,9 @@ an MoE model without the expert cache.
 | [Gemma 4 26B-A4B](models/gemma4-26b-a4b.md) | agent | `scripts/llm gemma` | agent that also sees (18/18, vision 100%) |
 | [Qwen3.6-35B-A3B](models/qwen3.6-35b-a3b.md) | agent | `scripts/llm qwen36` | our yardstick, agent + vision (16/18, vision 100%) |
 | [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) | agent | `scripts/llm qwen4` | Qwen3.6's successor, fastest agent + on-demand GPU vision (18/18 low / 17/18 high; second llama.cpp build) |
+| [Bonsai 2.5 27B ternary + draft head](models/bonsai2.5-27b.md) | agent | `scripts/llm bonsai25` | Bonsai 2's faster, better successor, 24K context (18/18) |
 | [Bonsai 2 27B ternary](models/bonsai2-27b.md) | agent | `scripts/llm bonsai2` | big brain in 6 GB, 32K context (16/18) |
+| [Nemotron 3.5 Lightning 30B-A3B](models/nemotron-lightning-30b-a3b.md) | agent | `scripts/llm lightning` | quick tokens, but many of them, and weaker at coding (14/18) |
 | [Qwen3.8 35B-A3B distill](models/qwen3.8-35b-a3b-distill.md) | agent | `scripts/llm distill` | quick jobs (16/18) |
 | [Ornith-1.5-35B-A3B](models/ornith-1.5-35b-a3b.md) | agent | `scripts/llm ornith` | Qwen3.6 that trained on its own tasks (14/18) |
 | [ThinkingCap Gemma 4 26B](models/thinkingcap-gemma4-26b-a4b.md) | agent | `scripts/llm thinkingcap` | Gemma told to think less (17/18) |

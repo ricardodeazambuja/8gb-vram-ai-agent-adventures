@@ -86,6 +86,7 @@ pibench is the big one; the rest each have their own folder and README, and
 | [`quickcheck/`](quickcheck/README.md) | every model in `scripts/llm list` in about an hour: chat, a tool round trip, an image |
 | [`recheck/`](recheck/README.md) | every chat model launches: speed, a tool call, the code check |
 | [`bonsai-ctx/`](bonsai-ctx/README.md) | how much context Bonsai 2 fits |
+| [`new-models-2026-12/`](new-models-2026-12/README.md) | Bonsai 2.5 and Nemotron Lightning: audits, speed at each draft depth and cache size |
 | [`gemma12-probe/`](gemma12-probe/README.md) | why the Gemma 12B models failed: the models or our setup |
 | [`cactus/`](cactus/README.md) | Cactus's Mirage, offline, on the visual control scenes |
 | `finetune/`, `imagegen/`, `steering/`, `retrieval/`, `grading/`, `relaxed/`, `beyond-vision/` | fine-tuning, pictures, steering vectors, search, judging transcripts, relaxed speculative acceptance; see [fine-tuning](../docs/fine-tuning.md), [making pictures](../docs/image-generation.md) and [reproduce.md](../docs/reproduce.md) |

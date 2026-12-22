@@ -41,7 +41,7 @@
 # weights (the per-model CTX below).
 #
 # Config (override via env vars):
-#   QMODEL     qwen36 | distill | bonsai2 | bonsai2q2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash  (default: qwen36)
+#   QMODEL     qwen36 | distill | bonsai2 | bonsai2q2 | bonsai25 | lightning | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash  (default: qwen36)
 #   MODEL      path to the .gguf                       (default: per QMODEL)
 #   MMPROJ     vision projector                        (default: per QMODEL; used with --image)
 #   MMPROJ_GPU 1 = vision projector on the GPU, 0 = CPU  (default: 0; qwen3vl 1 — its 0.75 GB
@@ -55,7 +55,7 @@
 #              (faster, more VRAM). NCMOE= (empty) = all experts on CPU.
 #              (default: measured fit at 128K — qwen36 32, distill 34, flint 42, groot 27, ornith 34, lfm25 27; the distill's
 #              experts are bigger and OOM at 32. See docs/models/qwen3.6-35b-a3b.md)
-#   MOE_CACHE  MoE only, off unless set (scripts/llm sets auto for qwen36, distill, flint, ornith, groot, lfm25): N MiB (or auto = the per-model size below) of VRAM for an LRU cache of the experts (--moe-cache-mib), every
+#   MOE_CACHE  MoE only, off unless set (scripts/llm sets auto for qwen36, distill, flint, ornith, groot, lfm25, lightning): N MiB (or auto = the per-model size below) of VRAM for an LRU cache of the experts (--moe-cache-mib), every
 #              expert in RAM (--cpu-moe), and NCMOE ignored. Needs our fork's adventures branch (the default
 #              build; upstream PR #30966). Measured +58% decode on qwen36 at the same VRAM as NCMOE=32 (MOE_CACHE=2900);
 #              auto = qwen36 2900, flint 2168, ornith 2983 (each the VRAM its NCMOE default uses); distill 2770 with
@@ -80,14 +80,16 @@
 #              loop's; KV size of 1 loop at any LOOPS)  (default: per_loop for LOOPS 1-2, as on
 #              the card; last_loop for 3-4, whose per-loop caches don't fit 64K on 8 GB)
 #   FA         flash attention on | off | auto        (default: on)
-#   MTP        dense only: 1 = speculative decoding with the GGUF's embedded MTP head
-#              (measured SLOWER here: 2.0 vs 2.5 tok/s)  (default: 0)
+#   MTP        1 = speculative decoding with a draft (MTP) head: dense models, qwen4 and lightning
+#              (default: 1 for qwen4, bonsai25 and lightning, where it is faster; 0 for the rest: it was slower
+#              on a dense model half in RAM, 2.0 vs 2.5 tok/s)
 #   TEMP / TOP_P / TOP_K / MIN_P / PRESENCE_PENALTY / REPEAT_PENALTY  sampling  (default: per QMODEL, from the
 #              model cards: qwen36 + distill 0.6/0.95/20/0, the
 #              "precise coding" thinking preset; bonsai2 1.0/0.95/20, min-p 0.05 per its card;
 #              qwen3vl 0.7/0.8/20/1.5, the card's VL preset; dory, spark 1.0/0.95/0 (off)/0;
 #              lfm25 0.1/1.0/50/0 + repeat-penalty 1.05)
-#   NP / BATCH / UBATCH  slots / batch sizes           (default: 1 / 512 / 512; flint, groot, ornith, lfm25, bolt 1 / 2048 / 2048)
+#   NP / BATCH / UBATCH  slots / batch sizes           (default: 1 / 512 / 512; flint, groot, ornith, lfm25, bolt, lightning
+#              1 / 2048 / 2048; bonsai25 1 / 256 / 256)
 #   EXTRA_ARGS any extra llama-server flags
 #   PRINT_CONFIG  1 = print the resolved model, alias, context and projector, then exit
 #   HOST/PORT  bind address                            (default: 127.0.0.1 / 8080)
@@ -159,6 +161,44 @@ case "$QMODEL" in
     _kv=q8_0
     _bin="$ADV_BIN"
     _ncmoe=
+    _temp=1.0 ;;
+  bonsai25)
+    # Ternary Bonsai 2.5 27B: Bonsai 2's successor, same base (Qwen3.8-27B) and format (PTQ1_0), retrained
+    # for agents. Default: the -mtp file (one more layer: a draft head) at depth 1, 39.5 vs 31.1 tok/s. The head
+    # needs VRAM, so 24K context and batch 256; at 32K it doesn't fit. MTP=0 = plain file, 32K. Sampling: the card's.
+    KIND=dense
+    _dir="$REPO_ROOT/models/bonsai2.5-27b"
+    _model="$_dir/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"
+    _mmproj="$_dir/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
+    ALIAS=bonsai2.5-27b
+    _ngl=99; _ctx=32768; _minp=0
+    _mtp=1
+    if [ "${MTP:-$_mtp}" = 1 ]; then
+      _model="$_dir/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
+      _ctx=24576; _batch=256
+      _spec="--spec-draft-n-max 1 --spec-draft-n-ubatch 128 -ctkd q8_0 -ctvd q8_0"
+    fi
+    _kv=q8_0
+    _bin="$ADV_BIN"
+    _ncmoe=
+    _temp=1.0 ;;
+  lightning)
+    # NVIDIA Nemotron 3.5 Lightning 30B-A3B, ggml-org's Q4_0: hybrid Mamba-2 MoE, 3B active.
+    # Draft head = a separate MTP file, depth 2 (MTP=0 turns it off). MOE_CACHE=auto (scripts/llm sets it):
+    # 2300 MiB, 36.6 tok/s vs 24.3 with every expert in RAM and no draft; at 64K context, 7022 MiB peak.
+    KIND=moe
+    _dir="$REPO_ROOT/models/nemotron-lightning-30b-a3b"
+    _model="$_dir/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf"
+    _mmproj=
+    ALIAS=nemotron-lightning-30b-a3b
+    _ngl=99; _ctx=65536; _minp=0
+    _topk=0
+    _mtp=1; _draft="$_dir/mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf"
+    _spec="--spec-draft-n-max 2 --spec-draft-n-ubatch 256"
+    _moecache=2300; _moecache_batch=2048; _moecache_maxbatch=128; _moecache_desk=400
+    _bin="$ADV_BIN"
+    _ncmoe=
+    _batch=2048
     _temp=1.0 ;;
   bonsai2q2)
     # The same model in plain Q2_0 (7.63 GB), on our fork. It needs llama.cpp >= b11556: older builds
@@ -518,7 +558,7 @@ case "$QMODEL" in
     _ncmoe=
     _temp=0 ;;
   *)
-    echo "ERROR: unknown QMODEL='$QMODEL' (use qwen36 | distill | bonsai2 | bonsai2q2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash)"; exit 1 ;;
+    echo "ERROR: unknown QMODEL='$QMODEL' (use qwen36 | distill | bonsai2 | bonsai2q2 | bonsai25 | lightning | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | lfm25 | lfm3 | lfm3vl | lfm25vl | locate | lfm3audio | vibe3b | vibe15 | twil | eg2 | d1 | clefflash)"; exit 1 ;;
 esac
 
 MODEL="${MODEL:-$_model}"
@@ -647,13 +687,19 @@ fi
 SPEC_ARGS=()
 if [ "$MTP" = 1 ]; then
   if [ "$KIND" = dense ]; then
-    SPEC_ARGS=(--spec-type draft-mtp --spec-draft-p-min 0)
+    # shellcheck disable=SC2206  # per-model flags, split on purpose
+    SPEC_ARGS=(--spec-type draft-mtp --spec-draft-p-min 0 ${_spec:-})
     echo ">> MTP: speculative decoding with the embedded MTP head (p_min forced to 0)"
   elif [ "$QMODEL" = qwen4 ]; then
     SPEC_ARGS=(--spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-n-ubatch 256 -ctkd "$KVQUANT" -ctvd "$KVQUANT")
     echo ">> MTP: $QMODEL depth-1 speculative decoding (blk.40 on GPU, draft ubatch 256, draft KV $KVQUANT)"
+  elif [ -n "${_draft:-}" ]; then
+    [ -f "$_draft" ] || { echo "ERROR: draft model not found: $_draft (MTP=0 runs without it)"; exit 1; }
+    # shellcheck disable=SC2206
+    SPEC_ARGS=(-md "$_draft" --spec-type draft-mtp ${_spec:-})
+    echo ">> MTP: speculative decoding with the separate draft file ($_spec)"
   else
-    echo ">> MTP: ignored — dense models and qwen4 only"
+    echo ">> MTP: ignored — dense models, qwen4 and lightning only"
   fi
 fi
 

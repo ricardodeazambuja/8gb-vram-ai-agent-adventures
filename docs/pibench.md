@@ -57,6 +57,8 @@ container with no network at all. The nuts and bolts (and how to run it yourself
 | Model | Solved | Hidden tests passed | 🐛 | 🧩 | 🛠️ | 🔐 | 📚 | 🪄 | Median time per attempt | Ran out of context |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 🥇 [**Qwen4-35B-A3B**](models/qwen4-35b-a3b.md) (`low`, default) ¹⁰ | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **1.1 min** | 0 |
+| 🥇 [**Bonsai 2.5 27B**](models/bonsai2.5-27b.md) at 24K, draft head ¹² | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 1.9 min | 0 |
+| 🥇 [**Bonsai 2.5 27B**](models/bonsai2.5-27b.md) at 32K, no draft head ¹² | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2.0 min | 0 |
 | 🥇 [**Flint**](models/flint.md) | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4.3 min | 0 |
 | 🥇 [**Gemma 4 26B-A4B**](models/gemma4-26b-a4b.md) | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 4.8 min | 0 |
 | 🥇 [**Groot-19B-A3B**](models/groot-19b-a3b.md) ² | **18/18** | 100% | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3.1 min | 0 |
@@ -70,6 +72,7 @@ container with no network at all. The nuts and bolts (and how to run it yourself
 | [Ornith-1.5-35B-A3B](models/ornith-1.5-35b-a3b.md) ² | 14/18 | 94% | 3/3 | 2/3 | 3/3 | 2/3 | 1/3 | 3/3 | 2.2 min | 0 ³ |
 | [Spark-X2.6-4B](models/spark-x2.6-4b.md) | 14/18 | 96% | 3/3 | 2/3 | 2/3 | 3/3 | 2/3 | 2/3 | 3.3 min | 0 |
 | [Bonsai 2 27B](models/bonsai2-27b.md) at 16K | 14/18 | 90% | 3/3 | 3/3 | 3/3 | 3/3 | 0/3 | 2/3 | 4.9 min | 13 of 18 attempts |
+| [Nemotron 3.5 Lightning 30B-A3B](models/nemotron-lightning-30b-a3b.md) ¹² | 14/18 | 91% | 1/3 | 3/3 | 2/3 | 3/3 | 2/3 | 3/3 | 3.7 min | 0 |
 | [Dory1.0-4B](models/dory1.0-4b.md) ⁵ | 14/18 | 95% | 3/3 | 3/3 | 2/3 | 3/3 | 0/3 | 3/3 | 7.2 min | 0 |
 | [LFM3-1.7B](models/lfm3-1.7b.md) ² | 12/18 | 88% | 2/3 | 3/3 | 3/3 | 3/3 | 0/3 | 1/3 | 2.2 min | 0 |
 | [LFM2.5-24B-A2B](models/lfm2.5-24b-a2b.md) ² | 10/18 | 86% | 0/3 | 3/3 | 2/3 | 2/3 | 0/3 | 3/3 | 4.2 min | 0 |
@@ -91,7 +94,7 @@ harness, 90 more attempts. VibeThinker went through its [tool-call proxy](models
 same fork: Bonsai with the q8_0 KV cache that lets it [fit 32K](../bench/bonsai-ctx/README.md); the 16K row ran on
 PrismML's own build. ⁷ Both had already passed every test. ⁸ 2026-11-07, our fork's `moe-cache-max-batch` build (functionally `69ca796`), same harness, 18 more
 attempts, at its launcher's 24K with a q4_0 KV cache; one repeat at 32K solved 3/6, twice as slow
-([its page](models/twil-8b.md#our-numbers)). ⁹ Six of them had already passed every test. ¹⁰ Initial `high` batch ran 2026-12-04 (17/18, 1.6 min median, `adventures-sync-2026-12-04`). Re-verified 2026-12-13 on Stage 2.5 defaults (`b344b48b1`, 64K, `-ub 4096`, GPU MTP1): `high` held 17/18 (161/162) at **1.2 min** median ([`pibench-stage2p5-high.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-high.txt)); `low` (now pi's default) solved **18/18** (162/162) in **1.1 min** median, 32% faster total batch ([`pibench-stage2p5-low.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-low.txt)). ¹¹ Measured 2026-12-17 on `qwen4-c2-avx2` (`f754e88ba`) with the lossless zero-C++ Track A repack (`UD-IQ4_XS-fast`, `64K`, `-ub 4096`, GPU MTP1): **17/18** (`160/162 = 99%` hidden tests) in **1.1 min** median (`1,621` median output tokens, `0` timeouts / `0` context overflows; `bench/results/results.csv`).
+([its page](models/twil-8b.md#our-numbers)). ⁹ Six of them had already passed every test. ¹⁰ Initial `high` batch ran 2026-12-04 (17/18, 1.6 min median, `adventures-sync-2026-12-04`). Re-verified 2026-12-13 on Stage 2.5 defaults (`b344b48b1`, 64K, `-ub 4096`, GPU MTP1): `high` held 17/18 (161/162) at **1.2 min** median ([`pibench-stage2p5-high.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-high.txt)); `low` (now pi's default) solved **18/18** (162/162) in **1.1 min** median, 32% faster total batch ([`pibench-stage2p5-low.txt`](../bench/qwen4-speed/raw/pibench-stage2p5-low.txt)). ¹¹ Measured 2026-12-17 on `qwen4-c2-avx2` (`f754e88ba`) with the lossless zero-C++ Track A repack (`UD-IQ4_XS-fast`, `64K`, `-ub 4096`, GPU MTP1): **17/18** (`160/162 = 99%` hidden tests) in **1.1 min** median (`1,621` median output tokens, `0` timeouts / `0` context overflows; `bench/results/results.csv`). ¹² Ran 2026-12-21/22 with the GPU held at 885 MHz of 2100, so the times are longer than at the normal clock ([raw output](../bench/new-models-2026-12/README.md)).
 
 "Hidden tests passed" has a floor: the untouched starter files already pass 12 of the bug fix's 27 tests and 3 of
 the feature's 8. The Gemma 12B coder never changed a file, so its 28% is that floor.

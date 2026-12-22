@@ -418,5 +418,21 @@ same("qwen4-speed stage 3 on-demand GPU ViT: vision OCR, pixels, overall, median
      (_v3r[2].strip(), _v3r[3].strip(), _v3r[7].strip(), _v3r[8].strip(), _v3v),
      ("100%", "89%", "**95%**", "16 s", (5825, 5841, 5861)))
 
+# Bonsai 2.5 and Nemotron Lightning (docs/models/, bench/new-models-2026-12/README.md)
+_nm = os.path.join(os.path.dirname(os.path.abspath(__file__)), "new-models-2026-12", "raw")
+def _nm_speed(name):  # decode and prompt tok/s of one qwen-bench run
+    x = open(os.path.join(_nm, name + ".txt")).read()
+    return (float(re.search(r"speed: gen ([\d.]+) t/s", x).group(1)), int(re.search(r"tokens at (\d+) t/s", x).group(1)))
+same("new models: defaults next morning, bonsai25 / lightning (decode, prompt)",
+     (_nm_speed("bonsai25-llm-defaults"), _nm_speed("lightning-llm-defaults")), ((46.1, 257), (38.3, 549)))
+same("new models: 885 MHz, bonsai2 / bonsai25 plain / depth 1 at 24K / lightning all in RAM / tuned",
+     tuple(_nm_speed(n) for n in ("bonsai2-32k-plain", "bonsai25-32k-plain", "bonsai25-24k-b256-depth1",
+                                  "lightning-all-ram", "lightning-cache2300-maxbatch128-depth2")),
+     ((31.0, 196), (30.8, 195), (39.5, 186), (24.3, 446), (36.6, 471)))
+same("new models: pibench bonsai25 32K / 24K draft / lightning (solved, attempts, hidden, total, med min)",
+     tuple(_pb_stats(os.path.join("..", "..", "results", f"stats-{n}.txt"))
+           for n in ("bonsai25-32k", "bonsai25-mtp-24k", "lightning-64k")),
+     ((18, 18, 162, 162, 2.0), (18, 18, 162, 162, 1.9), (14, 18, 148, 162, 3.7)))
+
 print("\nall agree" if not bad else f"\n{bad} disagree")
 raise SystemExit(bool(bad))

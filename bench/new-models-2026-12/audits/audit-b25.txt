@@ -1,0 +1,60 @@
+file: models/bonsai2.5-27b/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf (5.99 GB)
+
+[1] structure
+  ok    header parsed: 51 metadata keys, 851 tensors, alignment 32
+  ok    every tensor in bounds, aligned, no overlaps (5.98 GB of tensor data)
+  ok    trailing bytes after last tensor: 0
+
+[2] metadata strings (vocab and merges excluded)
+  ok    411 strings, nothing suspicious
+
+    descriptive metadata:
+      general.architecture = 'qwen35'
+      general.file_type = 143
+      general.name = 'Ternary-Bonsai-2.5-27B'
+      general.quantization_version = 2
+      general.sampling.min_p = 0.05000000074505806
+      general.sampling.temp = 1.0
+      general.sampling.top_k = 20
+      general.sampling.top_p = 0.949999988079071
+      general.size_label = '27B'
+      general.type = 'model'
+      tokenizer.ggml.add_bos_token = False
+      tokenizer.ggml.model = 'gpt2'
+      tokenizer.ggml.pre = 'qwen35'
+
+    vocab: 248320 tokens, 33 control/user-defined
+  ok    special tokens are all short markers
+
+[3] chat template
+    tokenizer.chat_template: 8952 chars, sha256 c3cf9e34abf4f9e3
+  info  tokenizer.chat_template: injection: 'do not tell' (also in the reference template)
+    text it emits verbatim: 16 pieces >= 25 chars, 0 not in the reference (read these):
+  ok    tokenizer.chat_template: no hidden characters, no Jinja internals
+    template written to b25.jinja
+
+[4] compared with qwen38.jinja
+  WARN  chat template differs from the reference (20 diff lines); read the diff:
+      --- reference
+      +++ this file
+      @@ -115,8 +115,6 @@
+               {%- set reasoning_content = reasoning_content|trim %}
+      -        {{- '<|im_start|>' + message.role + '\n' }}
+      -        {%- generation %}
+               {%- if preserve_thinking is undefined or preserve_thinking is true or loop.index0 > ns.last_query_index %}
+      -            {{- '<think>\n' + reasoning_content + '\n</think>\n\n' + content }}
+      +            {{- '<|im_start|>' + message.role + '\n<think>\n' + reasoning_content + '\n</think>\n\n' + content }}
+               {%- else %}
+      -            {{- content }}
+      +            {{- '<|im_start|>' + message.role + '\n' + content }}
+               {%- endif %}
+      @@ -147,5 +145,3 @@
+               {%- endif %}
+      -        {{- '<|im_end|>' }}
+      -        {%- endgeneration %}
+      -        {{- '\n' }}
+      +        {{- '<|im_end|>\n' }}
+           {%- elif message.role == "tool" %}
+
+verdict: needs a human read of the WARN lines above
+ERROR conda.cli.main_run:execute(47): `conda run python utils/audit-gguf.py models/bonsai2.5-27b/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf --ref qwen38.jinja --dump-template b25.jinja` failed. (See above for error)

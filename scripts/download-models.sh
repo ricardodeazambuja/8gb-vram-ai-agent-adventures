@@ -69,7 +69,7 @@
 #
 # Usage:
 #   bash scripts/download-models.sh              # the default pair: qwen36 distill
-#   bash scripts/download-models.sh distill      # just one (qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)
+#   bash scripts/download-models.sh distill      # just one (qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | bonsai25 | bonsai25mtp | lightning | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)
 #
 # Overrides: ENV_NAME (env with huggingface_hub, default llamacpp), FOLLOW_MAIN=1.
 #
@@ -113,6 +113,9 @@ MODELS=(
   "lfm25vl|LiquidAI/LFM2.5-VL-450M-GGUF|1abed04b6fe71314d8c446a1371c03d7c332266d|lfm2.5-vl-450m|LFM2.5-VL-450M-F16.gguf:f7d130500beadcbe66b78fb7b1222142ccdf4edcb2596026a7ee30b4bafe6989 mmproj-LFM2.5-VL-450m-F16.gguf:51b458cfdbc736982145a35f798ce37611af0aab639e58b33473ba0c7815fd99"
   "locate|yuuko-eth/LocateAnything-3B-GGUF|c3260717380c24cd2fc11f66c43e2feeec3e32fe|locateanything-3b|LocateAnything-3B-Q8_0.gguf:3d039dea2f121006d5dffe2a0371b4979c67dc17ac9d50a557834a064c9e107f mmproj-LocateAnything-3B-BF16.gguf:0216a6647317bc7d5bd152b66bd8b9248472ad090893f75d2f4a689d1789ee80"
   "bonsai2q2|prism-ml/Ternary-Bonsai-2-27B-gguf|94dd51cdbbec5309ed8b76a12f3268bc4fdceb93|bonsai2-27b|Ternary-Bonsai-2-27B-Q2_0.gguf:4f99aed01b8a877e153f9aa6569a4440fe17c59701cc0953e36d7f460549e70e"
+  "bonsai25|prism-ml/Ternary-Bonsai-2.5-27B-GGUF|28a7093cc25bc151cc2b284c5570f12ce343fdcf|bonsai2.5-27b|Ternary-Bonsai-2.5-27B-PTQ1_0.gguf:929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf:6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903"
+  "bonsai25mtp|prism-ml/Ternary-Bonsai-2.5-27B-GGUF|28a7093cc25bc151cc2b284c5570f12ce343fdcf|bonsai2.5-27b|Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf:e0fc5f3d47b9c926d52677d303b19df356a2376614b3e1cb9973865fc04ca431"
+  "lightning|ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF|75d8aba6a80eb9481ae3802f39ed8abb06d6e2e0|nemotron-lightning-30b-a3b|NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf:b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf:04a4dd5c6fe79d12683be47faf186885fa1bc6930ce3eed0585d3038c1cad0f1"
   "vibe3b|mradermacher/VibeThinker-3B-GGUF|d888b8fe5e48f860687f37d17bac083d9082dc9f|vibethinker-3b|VibeThinker-3B.Q8_0.gguf:4f392d489f5c6d1980fa2dbe5af5c169a4111336f1ce8c6d72650561e7390f02"
   "twil|webAI-Official/TwIL-8B|58d49f0d9909e62f9c2fb09e99fc5c76f3f2d630|twil-8b|TwIL-8B-Q4_K_M-verbose.gguf:5646abbb98f6ab81cfb9f7590aef894011ba50a259fb5d5aac8284d154e64ef0"
   "vibe15|mradermacher/VibeThinker-1.5B-GGUF|d0d66139a78030a92a582f966b0f7cbbb3b19406|vibethinker-1.5b|VibeThinker-1.5B.Q8_0.gguf:4243d9c5de7ba3d682403c8f25708de5efb4eb6f6878898f4c771afe098a3bba"
@@ -185,7 +188,7 @@ for want in "${WANT[@]}"; do
       fi
     done
   done
-  [ "$found" = 1 ] || { echo "ERROR: unknown model '$want' (use qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)"; FAIL=1; }
+  [ "$found" = 1 ] || { echo "ERROR: unknown model '$want' (use qwen36 | distill | bonsai2 | qwen3vl | dory | spark | flint | bolt | e4b | groot | ornith | qwen4 | qwen4iq3 | qwen4mtp | qwen4codemtp | lfm25 | gemma | gemmavis | tcgemma | lfm3 | lfm3vl | lfm3audio | bonsai2q2 | bonsai25 | bonsai25mtp | lightning | vibe3b | vibe15 | twil | d1 | eg2 | clefflash | locate | lfm25vl | klein | kleinte | kleinvae | iris | iriste | sdxl | sdxlvae)"; FAIL=1; }
 done
 
 exit "$FAIL"
