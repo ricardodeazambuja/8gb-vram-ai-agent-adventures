@@ -1,0 +1,40 @@
+{
+ "choices": [
+  {
+   "finish_reason": "stop",
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "[\n  {\"label\": \"circle\", \"color\": \"blue\", \"bbox\": [138, 306, 265, 362]},\n  {\"label\": \"circle\", \"color\": \"black\", \"bbox\": [335, 278, 488, 475]},\n  {\"label\": \"star\", \"color\": \"red\", \"bbox\": [513, 286, 658, 415]},\n  {\"label\": \"circle\", \"color\": \"orange\", \"bbox\": [462, 472, 598, 608]},\n  {\"label\": \"square\", \"color\": \"purple\", \"bbox\": [652, 545, 798, 688]},\n  {\"label\": \"circle\", \"color\": \"green\", \"bbox\": [878, 650, 978, 750]}\n]",
+    "reasoning_content": "The user wants a JSON list of objects, each with label, color, and bbox for every shape in the image. Let me carefully examine the image and identify each shape, its color, and its bounding box coordinates.\n\nLooking at the image:\n1. Blue circle on the left, around center-left. Approx center (200, 300), radius ~60. Bbox roughly [138, 306, 265, 362]... let me look more carefully. The blue circle center looks around (200, 298). Radius about 62. So bbox [138, 236, 265, 360].\n2. Black circle, center around (415, 290), radius ~72. Bbox [343, 278, 488, 422]... wait center y ~290, radius 72 gives [343, 218, 488, 362]. Let me estimate from image: black circle spans roughly x 343-488, y 218-362.\n3. Red star, center around (585, 355). Bbox roughly [513, 286, 658, 415].\n4. Orange circle, center around (530, 540), radius ~68. Bbox [462, 472, 598, 608].\n5. Purple square, around [652, 545, 798, 688].\n6. Green circle, bottom right, center around (948, 700), radius ~50. Bbox [898, 650, 998, 750].\n\nLet me refine coordinates by visual inspection. The image is 1024x768.\n\nBlue circle: appears centered at x~200, y~298. Diameter ~125. So x_min~138, y_min~236, x_max~265, y_max~362.\n\nBlack circle: center x~415, y~290. Diameter ~145. x_min~343, y_min~218, x_max~488, y_max~362.\n\nRed star: center x~585, y~355. Width ~145, height ~130. x_min~513, y_min~286, x_max~658, y_max~415.\n\nOrange circle: center x~530, y~540. Diameter ~135. x_min~462, y_min~472, x_max~598, y_max~608.\n\nPurple square: x_min~652, y_min~545, x_max~798, y_max~688.\n\nGreen circle: center x~948, y~700. Diameter ~100. x_min~898, y_min~650, x_max~998, y_max~750.\n\nThese are estimates; good enough. Return JSON list."
+   }
+  }
+ ],
+ "created": 1797208813,
+ "model": "qwen4-35b-a3b",
+ "system_fingerprint": "b13235-f754e88ba",
+ "object": "chat.completion",
+ "usage": {
+  "completion_tokens": 981,
+  "prompt_tokens": 882,
+  "total_tokens": 1863,
+  "prompt_tokens_details": {
+   "cached_tokens": 13
+  }
+ },
+ "id": "chatcmpl-dvSkBMmIWjEV6SvDIQXrXSriaiD5hYkv",
+ "timings": {
+  "cache_n": 13,
+  "prompt_n": 869,
+  "prompt_ms": 4455.837,
+  "prompt_per_token_ms": 5.127545454545455,
+  "prompt_per_second": 195.02508731805042,
+  "predicted_n": 981,
+  "predicted_ms": 27517.805,
+  "predicted_per_token_ms": 28.079392857142857,
+  "predicted_per_second": 35.61330563974852,
+  "draft_n": 506,
+  "draft_n_accepted": 474
+ },
+ "_wall_s": 32.0
+}

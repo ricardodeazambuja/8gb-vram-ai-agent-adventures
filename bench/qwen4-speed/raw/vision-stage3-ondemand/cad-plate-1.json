@@ -1,0 +1,40 @@
+{
+ "choices": [
+  {
+   "finish_reason": "stop",
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "{\n  \"width\": 120,\n  \"height\": 60,\n  \"hole_count\": 4,\n  \"hole_diameter\": 10,\n  \"hole_pitch\": 26.67,\n  \"first_hole_x\": 20,\n  \"hole_y\": 30,\n  \"part_number\": \"PL-1042\",\n  \"material\": \"Aluminium 6061-T6\"\n}",
+    "reasoning_content": "The user wants me to extract dimensions from an engineering drawing and return a JSON object. Let me carefully read the drawing.\n\nWidth: 120 (top dimension).\nHeight: 60 (left dimension).\nHole count: 4x \u00d810 THRU, so hole_count = 4, hole_diameter = 10.\nHole pitch: the drawing shows \"3x 26.67\" between the holes, indicating the spacing between neighbouring holes is 26.67. So hole_pitch = 26.67.\nfirst_hole_x: 20 (distance from left edge to first hole centre).\nhole_y: 30 (distance from bottom edge to hole centres, shown on right side).\npart_number: PL-1042.\nmaterial: Aluminium 6061-T6.\n\nAll values as numbers where numeric. part_number and material are strings.\n\nLet me double check the pitch: 20 + 26.67*3 = 20 + 80.01 = 100.01, leaving 20 on the right side too (120-100=20). The drawing shows first hole at 20 from left, and right side dimension 30 is vertical (hole_y). Horizontal spacing: 20 left, then 3x26.67 spans between hole1-hole2, hole2-hole3, hole3-hole4. So hole4 at 20+3*26.67 = 100.01, which is 20 from right edge (120-100=20). Symmetric, looks right.\n\nThus hole_pitch = 26.67.\n\nReturn JSON only."
+   }
+  }
+ ],
+ "created": 1797208884,
+ "model": "qwen4-35b-a3b",
+ "system_fingerprint": "b13235-f754e88ba",
+ "object": "chat.completion",
+ "usage": {
+  "completion_tokens": 495,
+  "prompt_tokens": 764,
+  "total_tokens": 1259,
+  "prompt_tokens_details": {
+   "cached_tokens": 13
+  }
+ },
+ "id": "chatcmpl-ST4cD8bCUw1yQc8Ewke95anNYaBaydbc",
+ "timings": {
+  "cache_n": 13,
+  "prompt_n": 751,
+  "prompt_ms": 4323.447,
+  "prompt_per_token_ms": 5.756920106524634,
+  "prompt_per_second": 173.70399128288145,
+  "predicted_n": 495,
+  "predicted_ms": 13829.97,
+  "predicted_per_token_ms": 27.99589068825911,
+  "predicted_per_second": 35.71952795269982,
+  "draft_n": 258,
+  "draft_n_accepted": 236
+ },
+ "_wall_s": 18.2
+}
