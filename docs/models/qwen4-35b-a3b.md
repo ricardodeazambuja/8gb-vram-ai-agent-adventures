@@ -154,7 +154,7 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
 - **A smaller quant may decode faster here.** Our decode is bound by reading experts from RAM. Their table gives
   14.4 GB of experts for `UD-IQ3_XXS` (28.7 GB download) against 17.7 GB for our `UD-IQ4_XS`. Accuracy (GSM8K,
   MATH-500, CRUXEval-O, MMLU-Pro; 300 questions × 4, thinking on): BF16 95.3%, `UD-IQ4_XS` 95.2%, `UD-IQ2_XS` 93.8%,
-  `UD-IQ1_S` 89.6%; `UD-IQ3_XXS` isn't in that table. Untested here ([up-next](../up-next.md)).
+  `UD-IQ1_S` 89.6%; `UD-IQ3_XXS` isn't in that table. Tested here: slower, not faster ([speed report, phase 4](../qwen4-laptop-speed.md)).
 - **Expert cache:** a table on the page shows decode with and without `--moe-cache-mib` at 95 vs 53 tok/s for
   8 GB, 127 vs 70 for 16 GB, with no GPU, quant or context given. We measured 25.5 vs 25.3 on the laptop (above);
   their gain doesn't carry over to a laptop GPU with experts in RAM, at least not with our settings.
@@ -165,6 +165,31 @@ projector loaded. The page has nothing on 8 GB cards with experts in RAM (`--n-c
   cut mean KLD by ~6% on `UD-Q4_K_XL`, no speed number. It's read from disk, so it costs disk, not VRAM.
 - **The smallest quants loop:** for `UD-IQ1_S`, `UD-IQ1_M` and `UD-IQ2_XXS` they use min-p 0.01 and presence
   penalty 1.5.
+
+### Training (Unsloth)
+
+[Unsloth's Qwen4 training page](https://unsloth.ai/docs/models/qwen4/train) (read 2026-12-18). Their numbers, not
+verified, and nothing tried here yet ([up-next](../up-next.md), "Specialized models as LoRA adapters").
+
+- **LoRA on the GGUF itself:** they train on `UD-IQ1_S` up to `UD-Q4_K_XL` GGUFs (also BF16, FP8, NF4). They say
+  `UD-Q4_K_XL` fits in 8 GB VRAM + 32 GB RAM with LoRA on attention only and `offload_layers = "auto"`; `UD-IQ1_S`
+  peaked at 12.4 GB on a T4 (14.5 s/step). Our `UD-IQ4_XS` isn't named. This laptop has 31 GB of RAM in all, so
+  it is at the edge (see the systemd-oomd notes).
+- **VRAM, rank-16 LoRA including experts, 1,024 tokens, RTX PRO 6000:** BF16 84 GB, FP8 57, `UD-Q4_K_XL` 44,
+  NF4 41–42, `UD-IQ2_XXS` 33.
+- **Recipe:** targets `q_proj`, `k_proj`, `v_proj`, `o_proj` plus the Gated DeltaNet projections `in_proj_qkv`,
+  `in_proj_z`, `out_proj`; `r = 16`, `lora_alpha = 16`, dropout 0, lr 2e-4, `adamw_8bit`, batch 1 × 4 accumulation,
+  `max_seq_length = 1024`, 30 steps in the quickstart. Data is `{"messages": [...]}` JSONL through the chat
+  template; the quickstart trains on the whole conversation (assistant-only masking is in their notebooks).
+- **Experts and the n-gram table are frozen by default.** Experts train with
+  `target_parameters = ["gate_up_proj", "down_proj"]`; `UNSLOTH_OFFLOAD_EXPERT_LORA_LOWER_RANK=1` lets it drop
+  their rank to 8 or 4 when 16 doesn't fit. Vision layers stay frozen.
+- **Serving:** `save_pretrained_gguf(..., save_method = "lora", quantization_method = "q8_0")` writes an adapter
+  GGUF, loaded with `--lora` on the same GGUF it was trained on. Whether our fork's `qwen4exp` loads it is
+  untested.
+- **Needs** `transformers>=5.18` and `gguf>=0.17.0`. Unsloth is repo code: only a pinned install in its own
+  environment, run through a no-network sandbox like `bench/finetune/sandbox.sh`, and only with the user's OK.
+- The FP16 NaN fix (`UNSLOTH_FP16_INIT_SCALE=8192`) is for cards without bf16 (T4, V100); not needed here.
 
 ## Gotchas
 
