@@ -27,6 +27,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -34,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 LLAMA_BIN = os.path.abspath(os.path.join(REPO, "..", "llama.cpp-qwen4-laptop", "build", "bin", "llama-server"))
 MODEL = os.path.join(REPO, "models", "qwen4-35b-a3b", "UD-IQ4_XS", "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
-SLOT_DIR = "/tmp/qwen4-slots"
+SLOT_DIR = tempfile.mkdtemp(prefix="qwen4-slots-")  # private (0700), new for every run
 PORT = 8095
 RAW_OUT = os.path.join(HERE, "raw", "trackC-kv-vault-20261217.txt")
 JSON_OUT = os.path.join(HERE, "raw", "trackC-kv-vault-20261217.json")
@@ -514,10 +515,6 @@ def main():
     mem_gib = check_system_ready()
     print(f"=== Track C2 & C1 Probe ({datetime.datetime.now().isoformat(timespec='seconds')}) ===", flush=True)
     print(f"MemAvailable: {mem_gib:.1f} GiB | GPU idle: {gpu_vram_mib()}", flush=True)
-
-    if os.path.exists(SLOT_DIR):
-        shutil.rmtree(SLOT_DIR)
-    os.makedirs(SLOT_DIR, exist_ok=True)
 
     vault_body, short_body = build_vault_texts()
     vault_prefix = f"<|im_start|>system\n{vault_body}<|im_end|>\n"
