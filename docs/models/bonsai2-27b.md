@@ -159,7 +159,8 @@ on the CPU).
 - **pi's thinking levels need translating.** The template only accepts `reasoning_effort`
   `xhigh`, `medium` or `low` (and the card says `low` behaves like `xhigh`). pi's `high` gets
   an HTTP 500. The pi model entry in `config/pi-provider.json` maps minimal/low/medium →
-  `medium` and high/xhigh → `xhigh`.
+  `medium`, high/xhigh → `xhigh` and off → `none`. Without the `off` entry pi sends nothing, and the template
+  then defaults to `xhigh`: "thinking off" was maximum thinking until 2026-12-22.
 - **Stick to `medium` thinking** (the launcher's default). At `xhigh` it thinks for minutes per
   turn.
 - **Even 32K fills fast.** One fetched JSON page once came back as ~146K tokens. A session that
